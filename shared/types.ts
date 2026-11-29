@@ -1,4 +1,5 @@
 // Game state shared by the room server and the screens.
+import type { Deck } from "./prompts";
 
 export interface Player {
   id: string;
@@ -50,6 +51,17 @@ export const MIN_PLAYERS = 3;
 /** Players plus audience; a safety limit, not a game rule. */
 export const MAX_PEOPLE = 100;
 export const NAME_MAX = 14;
+export const ANSWER_MAX = 60;
+
+/** Points for winning every vote in a matchup, before the round multiplier. */
+export const MATCHUP_POINTS = 1000;
+/** Bonus for a clean sweep (every vote), before the round multiplier. */
+export const SWEEP_BONUS = 250;
+/** How long the TV shows each reveal before moving on (the host can skip ahead). */
+export const REVEAL_MS = 7000;
+export const SWEEP_REVEAL_MS = 9000;
+/** A short beat on the TV between the last answer and the first matchup. */
+export const ANSWERS_IN_MS = 2500;
 
 /** Bright, distinct colors that read with dark text on top. Assigned in join order. */
 export const PLAYER_COLORS = [
@@ -57,11 +69,73 @@ export const PLAYER_COLORS = [
   "#5eead4", "#f0abfc", "#bef264", "#fca5a5", "#93c5fd", "#fde68a",
 ];
 
-export type Phase = "lobby";
+export interface Prompt {
+  id: string;
+  text: string;
+  round: "1" | "2" | "final";
+  tier: Tier;
+}
+
+export interface Answer {
+  text: string;
+  at: number;
+}
+
+/** One prompt, two players, one vote. */
+export interface Matchup {
+  id: number;
+  promptId: string;
+  prompt: string;
+  /** The two players who answer this prompt. */
+  authors: [string, string];
+  answers: [Answer | null, Answer | null];
+  /** Voted on the TV. In big games the rest score without a vote. */
+  onTv: boolean;
+  /** Voter id -> the side they picked. */
+  votes: Record<string, 0 | 1>;
+  /** Set once the matchup is decided. */
+  result: MatchupResult | null;
+}
+
+export interface MatchupResult {
+  points: [number, number];
+  /** The side that took every vote, if one did. */
+  sweep: 0 | 1 | null;
+  /** The side that won because the other didn't answer. */
+  forfeit: 0 | 1 | null;
+}
+
+export interface Round {
+  n: number;
+  /** Points multiplier: 1 in round 1, 2 in round 2. */
+  mult: number;
+  matchups: Matchup[];
+  /** Matchup ids in the order the TV shows them. Set when answering ends. */
+  order: number[];
+  /** Index into `order` of the matchup on the TV. */
+  current: number;
+  /** Points each player gained this round. */
+  gained: Record<string, number>;
+}
+
+export type Phase =
+  | "lobby"
+  /** Everyone writes answers on their phones. */
+  | "answer"
+  /** A beat after answering ends, before the first matchup. */
+  | "answersIn"
+  /** One matchup on the TV; everyone but its two authors votes. */
+  | "vote"
+  /** The votes, authors and points for that matchup. */
+  | "reveal"
+  /** The scoreboard after a round. */
+  | "scores";
 
 export interface GameState {
   code: string;
   seed: number;
+  /** Advances each time the game draws a random number. */
+  rng: number;
   /** Bumped on every change. */
   seq: number;
   phase: Phase;
@@ -69,10 +143,52 @@ export interface GameState {
   /** The first person to join. Runs settings and Start. */
   hostId: string | null;
   settings: Settings;
+  round: Round | null;
+  /** When the current phase ends by itself (server time), or null. */
+  deadline: number | null;
+  /** How long the current phase's clock is, for timer rings. */
+  clockMs: number | null;
+  /** The prompts this game uses, picked at the start. */
+  deck: Deck | null;
 }
 
-/** What one screen is allowed to see. */
-export type GameView = Omit<GameState, "seed">;
+// ------------------------------------------------------------ what screens see
+
+export interface MatchupView {
+  id: number;
+  prompt: string;
+  onTv: boolean;
+  /** Answer texts, once the matchup is on the TV or decided. */
+  answers: [string | null, string | null] | null;
+  /** Who wrote them: only after the reveal. */
+  authors: [string, string] | null;
+  /** Which side the viewer wrote, if any. */
+  mine: 0 | 1 | null;
+  /** Who has voted (not how), while voting. */
+  voted: string[];
+  /** Voters for each side, after the reveal. */
+  votes: [string[], string[]] | null;
+  /** The side the viewer voted for. */
+  myVote: 0 | 1 | null;
+  /** Everyone allowed to vote on it. */
+  voters: string[];
+  result: MatchupResult | null;
+}
+
+export interface RoundView {
+  n: number;
+  mult: number;
+  order: number[];
+  current: number;
+  matchups: MatchupView[];
+  /** Contestants who've answered everything. */
+  done: string[];
+  /** The viewer's prompts while answering. */
+  mine: { id: number; prompt: string; answer: string | null }[];
+  gained: Record<string, number>;
+}
+
+export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck"> & { round: RoundView | null };
 
 export type Action =
   | { type: "join"; playerId: string; name: string }
@@ -80,5 +196,11 @@ export type Action =
   | { type: "disconnect"; playerId: string }
   | { type: "settings"; playerId: string; patch: Partial<Settings> }
   | { type: "kick"; playerId: string; targetId: string }
-  | { type: "start"; playerId: string }
+  /** The server adds the deck; phones send just the type. */
+  | { type: "start"; playerId: string; deck?: Deck }
+  | { type: "answer"; playerId: string; matchupId: number; text: string }
+  | { type: "vote"; playerId: string; side: 0 | 1 }
+  /** Host: move on now (end a reveal or the scoreboard early). */
+  | { type: "next"; playerId: string }
+  | { type: "lobby"; playerId: string }
   | { type: "tick" };

@@ -2,11 +2,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./common/style.css";
-import { useRoom, useWakeLock, type RoomConn } from "./common/net";
-import { Logo, Sticker } from "./common/ui";
+import { secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./common/net";
+import { Logo, Sticker, ordinal, ranked } from "./common/ui";
 import { actingHost, contestants, isHost } from "../../shared/engine";
 import { isRoomCode, type ClientAction } from "../../shared/protocol";
-import { MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, type GameView, type Settings } from "../../shared/types";
+import { ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, type GameView, type MatchupView, type Settings } from "../../shared/types";
 
 // ------------------------------------------------------------------ identity
 // A seat (pid + token) per room lives in localStorage, so a phone that locks, reloads or
@@ -194,7 +194,9 @@ function InRoom({ code, name, onLeave }: { code: string; name: string; onLeave: 
         <JoinNameRetry room={room} code={code} onLeave={onLeave} />
       ) : s.phase === "lobby" ? (
         <Lobby s={s} me={me.id} act={act} />
-      ) : null}
+      ) : (
+        <Play s={s} me={me.id} act={act} now={room.now} />
+      )}
       {room.error && <div className="toast" onClick={room.clearError}>{room.error}</div>}
     </div>
   );
@@ -322,6 +324,159 @@ function PeopleCard({ s, me, act }: { s: GameView; me: string; act: (a: ClientAc
             </span>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+
+// ------------------------------------------------------------------ the game
+
+type Act = (a: ClientAction) => void;
+
+function Play({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
+  const amHost = isHost(s, me);
+  const r = s.round!;
+  const cur = r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
+  return (
+    <div className="stack">
+      {s.phase === "answer" && <Answering s={s} me={me} act={act} now={now} />}
+      {s.phase === "answersIn" && <Note big="Answers are in!" />}
+      {s.phase === "vote" && cur && <Voting s={s} m={cur} act={act} now={now} />}
+      {s.phase === "reveal" && cur && <Revealed s={s} m={cur} />}
+      {s.phase === "scores" && <MyScore s={s} me={me} />}
+      {amHost && <HostBar s={s} act={act} />}
+    </div>
+  );
+}
+
+function Note({ big, small }: { big: string; small?: string }) {
+  return (
+    <div className="card center stack pop-soft">
+      <div className="big-line">{big}</div>
+      {small && <div className="waiting">{small}</div>}
+    </div>
+  );
+}
+
+function Clock({ s, now }: { s: GameView; now: () => number }) {
+  useTicker(s.deadline !== null, 250);
+  const left = Math.ceil(secondsLeft(now(), s.deadline, null));
+  return <span className={`clock${left <= 10 ? " low" : ""}`}>{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>;
+}
+
+function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
+  const r = s.round!;
+  const mine = r.mine;
+  const [text, setText] = useState("");
+  const next = mine.find((q) => q.answer === null);
+  const idx = next ? mine.indexOf(next) : -1;
+  // A fresh box for each prompt.
+  useEffect(() => setText(""), [next?.id]);
+
+  if (s.players[me].audience) return <Note big="Answers are being written" small="You'll vote on them in a moment." />;
+  if (!next) {
+    const waiting = contestants(s).length - r.done.length;
+    return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${waiting === 1 ? "player" : "players"}.` : undefined} />;
+  }
+  const submit = () => {
+    if (!text.trim()) return;
+    act({ type: "answer", matchupId: next.id, text });
+  };
+  return (
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <div className="prompt-top">
+        <span className="pill">{idx + 1} of {mine.length}</span>
+        <Clock s={s} now={now} />
+      </div>
+      <div className="prompt-text">{next.prompt}</div>
+      <textarea className="answer-box" rows={2} maxLength={ANSWER_MAX} value={text} autoFocus
+        autoComplete="off" autoCorrect="on" spellCheck
+        onChange={(e) => setText(e.target.value.replace(/\n/g, " "))}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
+      <div className="char-count">{ANSWER_MAX - text.length}</div>
+      <button className="btn go" type="submit" disabled={!text.trim()}>SEND</button>
+    </form>
+  );
+}
+
+function Voting({ s, m, act, now }: { s: GameView; m: MatchupView; act: Act; now: () => number }) {
+  const [a, b] = m.answers ?? [null, null];
+  if (m.mine !== null) return <Note big="That's yours up there!" small="Everyone else is voting." />;
+  if (m.myVote !== null) {
+    return (
+      <div className="card stack center pop-soft">
+        <div className="big-line">Voted!</div>
+        <div className="picked">{m.answers?.[m.myVote]}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="stack">
+      <div className="card stack">
+        <div className="prompt-top"><span className="pill">Pick the funnier one</span><Clock s={s} now={now} /></div>
+        <div className="prompt-text small">{m.prompt}</div>
+      </div>
+      <button className="btn answer-btn" onClick={() => act({ type: "vote", side: 0 })}>{a}</button>
+      <button className="btn answer-btn alt" onClick={() => act({ type: "vote", side: 1 })}>{b}</button>
+    </div>
+  );
+}
+
+function Revealed({ s, m }: { s: GameView; m: MatchupView }) {
+  const res = m.result;
+  if (!res) return null;
+  if (m.mine !== null) {
+    const pts = res.points[m.mine];
+    const won = pts > res.points[1 - m.mine];
+    return (
+      <div className="card stack center pop-soft">
+        <div className="big-line">{res.sweep === m.mine ? "CLEAN SWEEP!" : won ? "You won it!" : pts === res.points[1 - m.mine] ? "A tie!" : "So close!"}</div>
+        <div className="points">+{pts}</div>
+      </div>
+    );
+  }
+  if (m.myVote !== null) {
+    const winner = res.points[0] === res.points[1] ? null : res.points[0] > res.points[1] ? 0 : 1;
+    return <Note big={winner === null ? "It's a tie!" : winner === m.myVote ? "Your pick won!" : "Your pick lost!"} />;
+  }
+  return <Note big="Watch the TV!" />;
+}
+
+function MyScore({ s, me }: { s: GameView; me: string }) {
+  const list = ranked(contestants(s));
+  const mine = list.find((p) => p.id === me);
+  const gained = s.round?.gained[me] ?? 0;
+  if (!mine) return <Note big="Scores are up!" small="You'll play next game." />;
+  return (
+    <div className="card stack center pop-soft">
+      <div className="waiting">You're in</div>
+      <div className="big-line">{ordinal(mine.place)} place</div>
+      <div className="points">{mine.score}</div>
+      {gained > 0 && <div className="waiting">+{gained} this round</div>}
+    </div>
+  );
+}
+
+/** The host's controls during the game: move on, or end it. */
+function HostBar({ s, act }: { s: GameView; act: Act }) {
+  const next =
+    s.phase === "answer" ? "END ANSWERING NOW" :
+    s.phase === "vote" ? "CLOSE VOTING NOW" :
+    s.phase === "reveal" ? "NEXT" :
+    s.phase === "scores" ? "BACK TO LOBBY" : null;
+  const confirmFirst = s.phase === "answer" || s.phase === "vote";
+  return (
+    <div className="host-bar" style={{ marginTop: confirmFirst ? 60 : 26 }}>
+      {next && !confirmFirst && <button className="btn go" onClick={() => act({ type: "next" })}>{next}</button>}
+      {next && confirmFirst && (
+        // Cutting a clock short is rare, so it's a small link well away from the answer buttons.
+        <button className="link-btn strong" onClick={() => { if (confirm(`${next.toLowerCase().replace(/^./, (c) => c.toUpperCase())}?`)) act({ type: "next" }); }}>
+          {next.toLowerCase().replace(/^./, (c) => c.toUpperCase())}
+        </button>
+      )}
+      {s.phase !== "scores" && (
+        <button className="link-btn" onClick={() => { if (confirm("End this game and go back to the lobby?")) act({ type: "lobby" }); }}>End game</button>
       )}
     </div>
   );

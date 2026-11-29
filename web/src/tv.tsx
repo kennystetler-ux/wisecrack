@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import "./common/style.css";
-import { useRoom } from "./common/net";
+import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { sfx, unlockAudio } from "./common/sound";
-import { Logo, Sticker } from "./common/ui";
+import { Confetti, Logo, Sticker, TimerRing, ranked } from "./common/ui";
 import { actingHost, audience, contestants } from "../../shared/engine";
 import { isRoomCode } from "../../shared/protocol";
-import { MIN_PLAYERS, type GameView } from "../../shared/types";
+import { MIN_PLAYERS, type GameView, type MatchupView, type Player } from "../../shared/types";
 
 const TV_ROOM = "wisecrack:tvRoom";
 
@@ -80,7 +80,7 @@ function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; o
   if (!s) return <div className="tv-message"><div className="status-pill">Connecting...</div></div>;
   return (
     <>
-      {s.phase === "lobby" && <Lobby s={s} code={code} />}
+      {s.phase === "lobby" ? <Lobby s={s} code={code} /> : <Game s={s} code={code} now={room.now} />}
       {room.status !== "open" && <div className="tv-note" style={{ bottom: "auto", top: "calc(var(--u) * 0.8)" }}>Reconnecting...</div>}
     </>
   );
@@ -94,6 +94,17 @@ function useCues(s: GameView | null, on: boolean) {
     prev.current = s;
     if (!on || !p || !s) return;
     if (Object.keys(s.players).length > Object.keys(p.players).length) sfx.join();
+    if (s.phase === p.phase) return;
+    if (s.phase === "answer") sfx.fanfare();
+    if (s.phase === "answersIn") sfx.ding();
+    if (s.phase === "vote") sfx.reveal();
+    if (s.phase === "reveal") {
+      const r = s.round!;
+      const m = r.matchups.find((x) => x.id === r.order[r.current]);
+      if (m?.result?.sweep !== null && m?.result?.sweep !== undefined) setTimeout(sfx.win, 1400);
+      else setTimeout(sfx.ding, 600);
+    }
+    if (s.phase === "scores") sfx.drumroll();
   }, [s, on]);
 }
 
@@ -154,6 +165,154 @@ function Lobby({ s, code }: { s: GameView; code: string }) {
         </div>
       </div>
     </>
+  );
+}
+
+
+// ------------------------------------------------------------------ the game
+
+function Game({ s, code, now }: { s: GameView; code: string; now: () => number }) {
+  const r = s.round;
+  if (!r) return null;
+  const cur = r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
+  return (
+    <>
+      <div className="tv-top">
+        <Logo size="calc(var(--u) * 3.6)" />
+        <div className="room-chip">{location.host}<b>{code}</b></div>
+      </div>
+      {s.phase === "answer" && <Writing s={s} now={now} />}
+      {s.phase === "answersIn" && <Banner text="Answers are in!" />}
+      {(s.phase === "vote" || s.phase === "reveal") && cur && <Face s={s} m={cur} now={now} key={cur.id} />}
+      {s.phase === "scores" && <Scores s={s} />}
+    </>
+  );
+}
+
+function Banner({ text, small }: { text: string; small?: string }) {
+  return (
+    <div className="banner-wrap">
+      <div className="banner pop">{text}</div>
+      {small && <div className="banner-small">{small}</div>}
+    </div>
+  );
+}
+
+function useSeconds(s: GameView, now: () => number) {
+  useTicker(s.deadline !== null, 200);
+  return secondsLeft(now(), s.deadline, null);
+}
+
+function Writing({ s, now }: { s: GameView; now: () => number }) {
+  const left = useSeconds(s, now);
+  const r = s.round!;
+  const people = contestants(s);
+  const done = new Set(r.done);
+  const size = people.length > 20 ? " crowd" : people.length > 10 ? " many" : "";
+  return (
+    <div className="writing">
+      <div className="writing-head">
+        <div>
+          <div className="round-title pop">ROUND {r.n}</div>
+          <div className="round-sub">Answer on your phone!</div>
+        </div>
+        <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 11)" />
+      </div>
+      <div className={`roster-grid${size}`}>
+        {people.map((p) => (
+          <span key={p.id} className={`sticker writer${done.has(p.id) ? " done" : ""}`} style={{ background: done.has(p.id) ? p.color : "#fff" }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
+            {done.has(p.id) && <span className="check">✓</span>}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One matchup: the prompt and two answers, then the votes, authors and points. */
+function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number }) {
+  const left = useSeconds(s, now);
+  const r = s.round!;
+  const revealed = s.phase === "reveal" && !!m.result;
+  const res = m.result;
+  const counts = m.votes ? [m.votes[0].length, m.votes[1].length] : [0, 0];
+  const total = counts[0] + counts[1];
+  const winner = res ? (res.points[0] === res.points[1] ? null : res.points[0] > res.points[1] ? 0 : 1) : null;
+  const voters = m.voters.map((id) => s.players[id]).filter(Boolean) as Player[];
+  const voted = new Set(m.voted);
+  return (
+    <div className="face">
+      <div className="face-top">
+        <div className="matchup-count">{r.current + 1} / {r.order.length}</div>
+        <div className="card prompt-card pop">{m.prompt}</div>
+        <div className="face-timer">{s.phase === "vote" && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
+      </div>
+      <div className="duel">
+        {[0, 1].map((side) => {
+          const text = m.answers?.[side] ?? null;
+          const author = m.authors ? s.players[m.authors[side]] : null;
+          const pct = total ? Math.round((counts[side] / total) * 100) : 0;
+          const won = revealed && winner === side;
+          return (
+            <div key={side} className={`answer-col side${side}${revealed ? (won ? " won" : winner === null ? "" : " lost") : ""}`}>
+              <div className={`card answer-card${text ? "" : " empty"}`}>
+                <span>{text ?? "(no answer)"}</span>
+                {revealed && res && !res.forfeit && total > 0 && <div className="pct">{pct}%</div>}
+              </div>
+              {revealed && res && (
+                <div className="reveal-under">
+                  {author && <Sticker name={author.name} color={author.color} className="author" />}
+                  <div className="gain">+{res.points[side]}</div>
+                  <div className="vote-chips">
+                    {(m.votes?.[side] ?? []).map((id) => s.players[id] && <span key={id} className="chip" style={{ background: s.players[id].color }}>{s.players[id].name}</span>)}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="vs">VS</div>
+      </div>
+      {s.phase === "vote" && (
+        <div className="voter-row">
+          {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
+        </div>
+      )}
+      {revealed && res?.forfeit !== null && res?.forfeit !== undefined && <div className="stamp-wrap"><div className="stamp">NO ANSWER!</div></div>}
+      {revealed && res?.sweep !== null && res?.sweep !== undefined && (
+        <>
+          <div className="stamp-wrap"><div className="stamp sweep">CLEAN SWEEP!</div></div>
+          <Confetti x={res.sweep === 0 ? 28 : 72} y={45} count={110} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Scores({ s }: { s: GameView }) {
+  const r = s.round!;
+  const list = ranked(contestants(s));
+  const top = Math.max(1, ...list.map((p) => p.score));
+  const twoCols = list.length > 10;
+  return (
+    <div className="scores">
+      <div className="round-title pop">SCORES</div>
+      <div className={`score-list${twoCols ? " two" : ""}`} style={{ ["--rows" as string]: Math.ceil(list.length / 2) }}>
+        {list.map((p, i) => (
+          <div key={p.id} className="score-row" style={{ animationDelay: `${0.15 + (list.length - i) * 0.06}s` }}>
+            <span className="place">{p.place}</span>
+            <span className="bar-track">
+              <span className="bar" style={{ width: `${Math.max(4, (p.score / top) * 100)}%`, background: p.color }}>
+                <span className="bar-name">{p.name}</span>
+              </span>
+            </span>
+            <span className="score-num">{p.score}</span>
+            <span className="score-gain">{r.gained[p.id] ? `+${r.gained[p.id]}` : ""}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

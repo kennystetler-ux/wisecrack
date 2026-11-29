@@ -18,6 +18,15 @@ const NAMES = [
   "Modem Mo", "Disk Dina", "Buzz Bo", "Ohm Olive", "Pixel Pete", "Data Dee",
 ];
 const id = (p) => `${p}${Math.random().toString(36).slice(2, 12)}`;
+const rand = (lo, hi) => lo + Math.random() * (hi - lo);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const ANSWERS = [
+  "A very confused llama", "Grandpa's left sock", "Seventeen spoons", "A suspicious amount of glitter",
+  "The Wi-Fi password", "Pickle juice popsicles", "A trampoline made of jelly", "Uncle Bob's dance moves",
+  "Way too many balloons", "A sandwich with feelings", "Nap time, forever", "One million rubber ducks",
+  "A haunted toaster", "Socks with sandals", "The world's loudest burp", "A goat in a tuxedo",
+  "Broccoli, but angry", "A disco ball", "Spaghetti for breakfast", "The dog did it",
+];
 
 /** A connection that quietly reconnects (same seat) when the dev server restarts. */
 export function connect(code, params) {
@@ -84,6 +93,32 @@ for (let i = 0; i < COUNT; i++) {
   await sleep(350);
 }
 log(`${bots.length} bots are in.`);
+
+// Play: answer prompts, vote, at an easygoing human pace.
+for (const b of bots) {
+  const busy = new Set();
+  b.onState = (s) => {
+    const r = s.round;
+    if (!r) return;
+    if (s.phase === "answer") {
+      for (const q of r.mine) {
+        const key = `a${r.n}-${q.id}`;
+        if (q.answer !== null || busy.has(key)) continue;
+        busy.add(key);
+        setTimeout(() => b.act({ type: "answer", matchupId: q.id, text: pick(ANSWERS) }), rand(3000, 14000) + busy.size * 2000);
+      }
+    }
+    if (s.phase === "vote") {
+      const m = r.matchups.find((x) => x.id === r.order[r.current]);
+      const key = `v${r.n}-${m?.id}`;
+      if (!m || m.mine !== null || m.myVote !== null || busy.has(key)) return;
+      busy.add(key);
+      // Bots lean toward the left answer so votes aren't always even.
+      setTimeout(() => b.act({ type: "vote", side: Math.random() < 0.62 ? 0 : 1 }), rand(1500, 7000));
+    }
+  };
+  if (b.state) b.onState(b.state);
+}
 
 process.on("SIGINT", () => {
   for (const b of bots) b.close();

@@ -1,6 +1,7 @@
 // Cloudflare Worker: routes requests and hosts one Durable Object per game room.
 import { DurableObject } from "cloudflare:workers";
-import { createGame, findByName, nextDeadline, reduce, viewFor } from "../shared/engine";
+import { contestants, createGame, findByName, nextDeadline, reduce, viewFor } from "../shared/engine";
+import { buildDeck, SEED_PROMPTS } from "../shared/prompts";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import type { Action, GameState } from "../shared/types";
 
@@ -158,6 +159,8 @@ export class Room extends DurableObject<Env> {
         if (att.role !== "player" || !att.playerId || !this.game.players[att.playerId]) return;
         const action = { ...(msg.action ?? {}), playerId: att.playerId } as Action;
         if (action.type === "tick" || action.type === "join" || action.type === "connect" || action.type === "disconnect") return;
+        // The server picks the prompts, never a phone.
+        if (action.type === "start") action.deck = buildDeck(SEED_PROMPTS, contestants(this.game).length, this.game.settings.tier, Math.random);
         await this.apply(action, ws);
         if (action.type === "kick" && !this.game.players[action.targetId]) {
           delete this.tokens[action.targetId];

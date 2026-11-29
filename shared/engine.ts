@@ -1,12 +1,18 @@
 // The game rules: a pure reducer from (state, action, time) to the next state.
 import {
-  DEFAULT_SETTINGS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX, PLAYER_COLORS, SETTING_LIMITS,
-  type Action, type GameState, type GameView, type Player, type Settings,
+  ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX,
+  PLAYER_COLORS, REVEAL_MS, SETTING_LIMITS, SWEEP_BONUS, SWEEP_REVEAL_MS,
+  type Action, type GameState, type GameView, type Matchup, type MatchupView, type Player, type RoundView, type Settings,
 } from "./types";
 
 export function createGame(code: string, seed: number): GameState {
-  return { code, seed, seq: 0, phase: "lobby", players: {}, hostId: null, settings: { ...DEFAULT_SETTINGS } };
+  return {
+    code, seed, rng: 0, seq: 0, phase: "lobby", players: {}, hostId: null, settings: { ...DEFAULT_SETTINGS },
+    round: null, deadline: null, clockMs: null, deck: null,
+  };
 }
+
+// ------------------------------------------------------------ who's who
 
 export type Who = Pick<GameState, "players" | "hostId">;
 
@@ -30,19 +36,246 @@ export function actingHost(s: Who): string | null {
 export const isHost = (s: Who, id: string) => actingHost(s) === id;
 
 export const cleanName = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
+export const cleanAnswer = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, ANSWER_MAX);
 const sameName = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 export const findByName = (s: Pick<GameState, "players">, name: string): Player | undefined =>
   Object.values(s.players).find((p) => sameName(p.name, cleanName(name)));
 
-/** The next server-side deadline (a clock running out), or null if nothing is timed. */
-export function nextDeadline(_s: GameState): number | null {
-  return null;
+// ------------------------------------------------------------ the round
+
+/** The matchup on the TV right now, if any. */
+export function currentMatchup(s: Pick<GameState, "round">): Matchup | null {
+  const r = s.round;
+  if (!r || r.current >= r.order.length) return null;
+  return r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
 }
 
-export function viewFor(s: GameState, _viewer: string): GameView {
-  const { seed: _seed, ...view } = s;
-  return view;
+/** Everyone who may vote on a matchup: all players and audience except its two authors. */
+export const votersFor = (s: Pick<GameState, "players">, m: Matchup): string[] =>
+  Object.values(s.players).filter((p) => !m.authors.includes(p.id)).map((p) => p.id);
+
+/** A contestant has answered every prompt they were given. */
+const answeredAll = (s: GameState, id: string) =>
+  !!s.round && s.round.matchups.every((m) => m.authors.indexOf(id) < 0 || m.answers[m.authors.indexOf(id)] !== null);
+
+/** The next server-side deadline (a clock running out), or null if nothing is timed. */
+export function nextDeadline(s: GameState): number | null {
+  return s.deadline;
 }
+
+/** Deterministic randomness from the room's seed, so a game can be replayed in tests. */
+function random(s: GameState): number {
+  let t = (s.seed + 0x6d2b79f5 * ++s.rng) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function shuffle<T>(s: GameState, a: T[]): T[] {
+  const out = a.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random(s) * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+const setClock = (s: GameState, now: number, ms: number | null) => {
+  s.deadline = ms === null ? null : now + ms;
+  s.clockMs = ms;
+};
+
+/**
+ * Deals a round. Prompts go round a ring of the contestants: prompt i to players i and
+ * i+1 (wrapping), so everyone answers two prompts and is in two matchups, for any count.
+ */
+function startRound(s: GameState, n: number, now: number) {
+  const people = shuffle(s, contestants(s).map((p) => p.id));
+  const prompts = (n === 2 ? s.deck?.r2 : s.deck?.r1) ?? [];
+  const k = people.length;
+  const matchups: Matchup[] = people.map((_, i) => ({
+    id: i,
+    promptId: prompts[i % prompts.length].id,
+    prompt: prompts[i % prompts.length].text,
+    authors: [people[i], people[(i + 1) % k]],
+    answers: [null, null],
+    onTv: false,
+    votes: {},
+    result: null,
+  }));
+  s.round = { n, mult: n === 2 ? 2 : 1, matchups, order: [], current: 0, gained: {} };
+  s.phase = "answer";
+  setClock(s, now, s.settings.answerSecs * 1000);
+}
+
+/** Answering is over: choose what the TV shows, in a random order. */
+function endAnswers(s: GameState, now: number) {
+  const r = s.round!;
+  const playable = shuffle(s, r.matchups.filter((m) => m.answers[0] || m.answers[1]));
+  const shown = contestants(s).length > BIG_GAME ? playable.slice(0, s.settings.maxMatchups) : playable;
+  for (const m of shown) m.onTv = true;
+  r.order = shown.map((m) => m.id);
+  r.current = 0;
+  if (r.order.length === 0) return finishRound(s, now);
+  s.phase = "answersIn";
+  setClock(s, now, ANSWERS_IN_MS);
+}
+
+/** Puts the next matchup up for a vote, or straight to its result if only one side answered. */
+function startMatchup(s: GameState, now: number) {
+  const m = currentMatchup(s);
+  if (!m) return finishRound(s, now);
+  if (!m.answers[0] || !m.answers[1] || votersFor(s, m).length === 0) return decide(s, m, now);
+  s.phase = "vote";
+  setClock(s, now, s.settings.voteSecs * 1000);
+}
+
+/** Scores a matchup: share of the votes x 1000 (x round multiplier), plus a sweep bonus. */
+function decide(s: GameState, m: Matchup, now: number) {
+  const r = s.round!;
+  const full = MATCHUP_POINTS * r.mult;
+  const points: [number, number] = [0, 0];
+  let sweep: 0 | 1 | null = null;
+  let forfeit: 0 | 1 | null = null;
+  if (!m.answers[0] || !m.answers[1]) {
+    forfeit = m.answers[0] ? 0 : 1;
+    if (m.answers[forfeit]) points[forfeit] = full;
+  } else {
+    const counts = [0, 0];
+    for (const side of Object.values(m.votes)) counts[side]++;
+    const total = counts[0] + counts[1];
+    if (total > 0) {
+      points[0] = Math.round((counts[0] / total) * full);
+      points[1] = full - points[0];
+      if (counts[0] === 0 || counts[1] === 0) {
+        sweep = counts[0] ? 0 : 1;
+        points[sweep] += SWEEP_BONUS * r.mult;
+      }
+    }
+  }
+  m.result = { points, sweep, forfeit };
+  award(s, m.authors[0], points[0]);
+  award(s, m.authors[1], points[1]);
+  if (m.onTv) {
+    s.phase = "reveal";
+    setClock(s, now, sweep !== null ? SWEEP_REVEAL_MS : REVEAL_MS);
+  }
+}
+
+function award(s: GameState, id: string, pts: number) {
+  if (!pts) return;
+  const p = s.players[id];
+  if (p) p.score += pts;
+  s.round!.gained[id] = (s.round!.gained[id] ?? 0) + pts;
+}
+
+/** Big games: matchups that weren't on the TV score half points for each answer, no vote. */
+function scoreOffscreen(s: GameState) {
+  const r = s.round!;
+  const half = (MATCHUP_POINTS / 2) * r.mult;
+  for (const m of r.matchups) {
+    if (m.onTv || m.result) continue;
+    const points: [number, number] = [m.answers[0] ? half : 0, m.answers[1] ? half : 0];
+    m.result = { points, sweep: null, forfeit: null };
+    award(s, m.authors[0], points[0]);
+    award(s, m.authors[1], points[1]);
+  }
+}
+
+function finishRound(s: GameState, now: number) {
+  scoreOffscreen(s);
+  s.phase = "scores";
+  setClock(s, now, null);
+}
+
+/** The phase's clock ran out, or the host said "next". */
+function advance(s: GameState, now: number) {
+  switch (s.phase) {
+    case "answer":
+      return endAnswers(s, now);
+    case "answersIn":
+      return startMatchup(s, now);
+    case "vote":
+      return decide(s, currentMatchup(s)!, now);
+    case "reveal":
+      s.round!.current++;
+      return startMatchup(s, now);
+    default:
+      return;
+  }
+}
+
+/** Moves on early once nobody is left to act. */
+function settle(s: GameState, now: number) {
+  if (s.phase === "answer" && contestants(s).every((p) => answeredAll(s, p.id))) {
+    endAnswers(s, now);
+  } else if (s.phase === "vote") {
+    const m = currentMatchup(s)!;
+    const here = votersFor(s, m).filter((id) => s.players[id].connected);
+    if (here.length > 0 && here.every((id) => m.votes[id] !== undefined)) decide(s, m, now);
+  }
+}
+
+function backToLobby(s: GameState) {
+  for (const p of Object.values(s.players)) {
+    p.score = 0;
+    p.audience = false;
+  }
+  s.phase = "lobby";
+  s.round = null;
+  s.deck = null;
+  s.deadline = null;
+  s.clockMs = null;
+}
+
+// ------------------------------------------------------------ what each screen sees
+
+export function viewFor(s: GameState, viewer: string): GameView {
+  const { seed: _seed, rng: _rng, deck: _deck, round, ...rest } = s;
+  return { ...rest, round: round ? roundView(s, viewer) : null };
+}
+
+function roundView(s: GameState, viewer: string): RoundView {
+  const r = s.round!;
+  const cur = currentMatchup(s);
+  const answering = s.phase === "answer";
+  const matchups: MatchupView[] = r.matchups.map((m) => {
+    const isCur = !!cur && cur.id === m.id && (s.phase === "vote" || s.phase === "reveal");
+    const side = m.authors.indexOf(viewer);
+    const myVote = m.votes[viewer];
+    const shown = !answering && (isCur || m.result !== null);
+    return {
+      id: m.id,
+      prompt: m.prompt,
+      onTv: m.onTv,
+      answers: shown ? [m.answers[0]?.text ?? null, m.answers[1]?.text ?? null] : null,
+      authors: m.result ? m.authors : null,
+      mine: side === 0 || side === 1 ? side : null,
+      voted: isCur && s.phase === "vote" ? Object.keys(m.votes) : [],
+      votes: m.result
+        ? [Object.keys(m.votes).filter((id) => m.votes[id] === 0), Object.keys(m.votes).filter((id) => m.votes[id] === 1)]
+        : null,
+      myVote: myVote === 0 || myVote === 1 ? myVote : null,
+      voters: isCur ? votersFor(s, m) : [],
+      result: m.result,
+    };
+  });
+  return {
+    n: r.n,
+    mult: r.mult,
+    order: r.order,
+    current: r.current,
+    matchups,
+    done: contestants(s).filter((p) => answeredAll(s, p.id)).map((p) => p.id),
+    mine: answering
+      ? r.matchups
+          .filter((m) => m.authors.includes(viewer))
+          .map((m) => ({ id: m.id, prompt: m.prompt, answer: m.answers[m.authors.indexOf(viewer)]?.text ?? null }))
+      : [],
+    gained: r.gained,
+  };
+}
+
+// ------------------------------------------------------------ the reducer
 
 const clamp = (n: number, [lo, hi]: readonly [number, number]) => Math.max(lo, Math.min(hi, Math.round(n)));
 
@@ -52,6 +285,7 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
   const s = structuredClone(prev);
   const fail = (error: string): Result => ({ state: prev, error });
   const done = (): Result => {
+    settle(s, now);
     s.seq = prev.seq + 1;
     return { state: s };
   };
@@ -120,11 +354,59 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
 
     case "start": {
       if (!isHost(s, action.playerId)) return fail("Only the host can start the game.");
+      if (s.phase !== "lobby") return fail("The game has already started.");
       if (contestants(s).length < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
-      return fail("Rounds are coming in step 2.");
+      if (!action.deck || action.deck.r1.length === 0) return fail("No prompts to play with.");
+      s.deck = action.deck;
+      for (const p of Object.values(s.players)) p.score = 0;
+      startRound(s, 1, now);
+      return done();
     }
 
-    case "tick":
-      return { state: prev };
+    case "answer": {
+      if (s.phase !== "answer" || !s.round) return fail("Answering is over.");
+      const m = s.round.matchups.find((x) => x.id === action.matchupId);
+      const side = m ? m.authors.indexOf(action.playerId) : -1;
+      if (!m || side < 0) return fail("That isn't your prompt.");
+      if (m.answers[side]) return fail("You already answered that one.");
+      const text = cleanAnswer(String(action.text ?? ""));
+      if (!text) return fail("Type an answer first.");
+      m.answers[side] = { text, at: now };
+      return done();
+    }
+
+    case "vote": {
+      if (s.phase !== "vote") return fail("Voting is closed.");
+      const m = currentMatchup(s)!;
+      if (m.authors.includes(action.playerId)) return fail("You can't vote on your own answer.");
+      if (m.votes[action.playerId] !== undefined) return fail("You already voted.");
+      if (action.side !== 0 && action.side !== 1) return fail("Pick an answer.");
+      m.votes[action.playerId] = action.side;
+      return done();
+    }
+
+    case "next": {
+      if (!isHost(s, action.playerId)) return fail("Only the host can do that.");
+      if (s.phase === "scores") {
+        backToLobby(s);
+        return done();
+      }
+      if (s.phase === "lobby") return { state: prev };
+      advance(s, now);
+      return done();
+    }
+
+    case "lobby": {
+      if (!isHost(s, action.playerId)) return fail("Only the host can do that.");
+      if (s.phase === "lobby") return { state: prev };
+      backToLobby(s);
+      return done();
+    }
+
+    case "tick": {
+      if (s.deadline === null || now < s.deadline) return { state: prev };
+      advance(s, now);
+      return done();
+    }
   }
 }
