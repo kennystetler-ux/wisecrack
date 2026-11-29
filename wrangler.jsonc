@@ -15,10 +15,11 @@
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
-  // The prompt bank. The id is a placeholder until the real database is created at deploy
-  // (npx wrangler d1 create wisecrack); local dev doesn't need a real one.
+  // The prompt bank (Cloudflare D1). Local dev uses a local copy.
   "d1_databases": [
-    { "binding": "DB", "database_name": "wisecrack", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "wisecrack", "database_id": "0a2c0b1b-9387-44f8-89e4-0cac80e87f89", "migrations_dir": "migrations" }
   ],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Served at wisecrack.kennystetler.com (Cloudflare creates the DNS record on deploy).
+  "routes": [{ "pattern": "wisecrack.kennystetler.com", "custom_domain": true }]
 }
