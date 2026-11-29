@@ -292,7 +292,7 @@ function backToLobby(s: GameState) {
 // ------------------------------------------------------------ what each screen sees
 
 export function viewFor(s: GameState, viewer: string): GameView {
-  const { seed: _seed, rng: _rng, deck: _deck, round, final, ...rest } = s;
+  const { seed: _seed, rng: _rng, deck: _deck, seen: _seen, round, final, ...rest } = s;
   return { ...rest, round: round ? roundView(s, viewer) : null, final: final ? finalView(s, viewer) : null };
 }
 
@@ -445,6 +445,8 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (contestants(s).length < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
       if (!action.deck || action.deck.r1.length === 0) return fail("No prompts to play with.");
       s.deck = action.deck;
+      const ids = [...action.deck.r1, ...action.deck.r2, ...action.deck.final].map((q) => q.id);
+      s.seen = Array.from(new Set([...(s.seen ?? []), ...ids])).slice(-600);
       for (const p of Object.values(s.players)) p.score = 0;
       startRound(s, 1, now);
       return done();

@@ -241,3 +241,19 @@ describe("round 1", () => {
     expect(viewFor(s, ids(3)[0]).final!.myVoteCount).toBe(2);
   });
 });
+
+describe("dealing prompts", () => {
+  const pool = SEED_PROMPTS;
+  it("prefers prompts the room hasn't played", () => {
+    const first = buildDeck(pool, 5, "10+", Math.random);
+    const ids = new Set([...first.r1, ...first.r2, ...first.final].map((q) => q.id));
+    const second = buildDeck(pool, 5, "10+", Math.random, ids);
+    const again = [...second.r1, ...second.r2].filter((q) => ids.has(q.id));
+    // 24 head-to-head prompts, 10 used: the next 10 can all be fresh.
+    expect(again).toHaveLength(0);
+  });
+  it("keeps 10+ prompts out of all-ages games", () => {
+    const d = buildDeck(pool, 12, "all", Math.random);
+    expect([...d.r1, ...d.r2, ...d.final].every((q) => q.tier === "all")).toBe(true);
+  });
+});

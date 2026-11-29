@@ -7,6 +7,9 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 - `shared/engine.ts`: the rules, a pure reducer `reduce(state, action, now)`.
 - `worker/index.ts`: the Worker and the `Room` Durable Object (sockets, storage, alarm).
 - `web/src/tv.tsx`: the TV at `/tv` (creates the room). `web/src/phone.tsx`: phones at `/`.
+- Prompts live in D1 (`DB`, table `prompts`: id, text, round 1|2|final, tier all|10+, active).
+  `worker/admin.ts` is the admin API; `web/src/admin.tsx` the page at `/admin`, behind the
+  `ADMIN_PASSWORD` secret (`.dev.vars` locally). Games fall back to `SEED_PROMPTS` if D1 is empty.
 
 ## Commands
 
@@ -15,6 +18,11 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   changing the screens; the Worker reloads on save).
 - `npm run bots -- 8 [baseUrl] [ROOM]`: bots join once a human is in (the human hosts).
 - `npm run check -- [baseUrl]`: joins, rejoin-by-name, seat tokens, removal, closed rooms.
+- `npm run check:admin -- [baseUrl]`: the prompt admin API (leaves the bank as it was).
+- `npm run bots -- 7 [baseUrl] --auto`: bots host and play a whole game alone.
+- Schema changes are new files in `migrations/`; `npm run dev` applies them locally,
+  `npm run db:migrate` to the real database.
+- Don't load prompt lists copied from commercial games; the bank is for the family's own prompts.
 
 ## Product rules
 

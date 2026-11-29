@@ -47,10 +47,11 @@ export interface Deck {
 /**
  * Picks prompts for a game of `players` contestants: one per player for each of rounds 1
  * and 2, and one final. Prefers each round's own prompts; if a round runs short it borrows
- * from the other round, and only repeats when the bank is truly too small.
+ * from the other round, and only repeats when the bank is truly too small. Prompts in
+ * `avoid` (already played in this room) are used only when nothing fresh is left.
  * `random` returns [0, 1).
  */
-export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: () => number): Deck {
+export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: () => number, avoid: Set<string> = new Set()): Deck {
   const allowed = pool.filter((q) => tier === "10+" || q.tier === "all");
   const shuffle = <T,>(a: T[]) => {
     const out = a.slice();
@@ -63,13 +64,16 @@ export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: (
   const used = new Set<string>();
   const take = (want: number, ...sources: Prompt[][]): Prompt[] => {
     const got: Prompt[] = [];
-    for (const src of sources) {
-      for (const q of shuffle(src)) {
-        if (got.length >= want) return got;
-        if (used.has(q.id)) continue;
-        used.add(q.id);
-        got.push(q);
-      }
+    // Fresh prompts from every source (own round first), then ones this room has played.
+    const ordered = [
+      ...sources.flatMap((src) => shuffle(src.filter((q) => !avoid.has(q.id)))),
+      ...sources.flatMap((src) => shuffle(src.filter((q) => avoid.has(q.id)))),
+    ];
+    for (const q of ordered) {
+      if (got.length >= want) return got;
+      if (used.has(q.id)) continue;
+      used.add(q.id);
+      got.push(q);
     }
     // Still short: repeat prompts rather than stall the game.
     const backup = shuffle(sources.flat());

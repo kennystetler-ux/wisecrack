@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Two pages: the phone controller (/) and the TV screen (/tv).
+// Three pages: the phone controller (/), the TV screen (/tv) and the prompt admin (/admin).
 export default defineConfig({
   root: "web",
   plugins: [react()],
@@ -19,6 +19,7 @@ export default defineConfig({
       input: {
         index: resolve(__dirname, "web/index.html"),
         tv: resolve(__dirname, "web/tv.html"),
+        admin: resolve(__dirname, "web/admin.html"),
       },
     },
   },

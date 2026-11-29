@@ -782,3 +782,62 @@ button { cursor: pointer; }
 .winner-screen .score-list { width: 100%; }
 /* The vote bar floats over the entries, so it stays solid even before it's ready. */
 .sticky-send .btn:disabled { opacity: 1; background: #d9f3ef; color: var(--muted); }
+
+/* ------------------------------------------------------------ admin */
+.admin { max-width: 1100px; margin: 0 auto; padding: 20px 20px 80px; font-size: 16px; }
+.admin-head { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.admin-head h2 { font-family: var(--display); font-weight: 400; font-size: 28px; margin: 0; color: var(--paper); -webkit-text-stroke: 0.08em var(--ink); paint-order: stroke fill; }
+.admin-head .link-btn { margin: 0; }
+.spacer { flex: 1; }
+.admin-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.stat { background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; padding: 6px 14px; display: flex; align-items: baseline; gap: 6px; box-shadow: 0 4px 0 var(--ink); }
+.stat b { font-family: var(--display); font-weight: 400; font-size: 24px; }
+.stat span { color: var(--muted); font-size: 14px; }
+.admin-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.admin select, .admin input:not([type="file"]), .admin textarea {
+  font: inherit;
+  font-weight: 800;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 7px 10px;
+  color: var(--ink);
+}
+.admin .search { min-width: 240px; flex: 1; max-width: 360px; }
+.mini-btn {
+  font: inherit;
+  font-weight: 900;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 7px 12px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.mini-btn.on, .mini-btn.go { background: var(--yellow); }
+.mini-btn:disabled { opacity: 0.5; }
+.mini-btn.more { display: block; margin: 14px auto 0; }
+.admin-panel { padding: 14px; margin-bottom: 12px; }
+.row-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row-form .grow { flex: 1; min-width: 260px; }
+.import-help { font-weight: 700; line-height: 1.4; }
+.csv-box { width: 100%; font-family: ui-monospace, Menlo, monospace !important; font-size: 13px !important; font-weight: 500 !important; }
+.muted-small { color: var(--muted); font-size: 13px; font-weight: 700; }
+.skips { margin: 0; padding-left: 20px; max-height: 180px; overflow: auto; font-weight: 700; font-size: 14px; }
+.admin-empty { background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; padding: 30px; text-align: center; }
+.admin-table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; overflow: hidden; box-shadow: 0 5px 0 var(--ink); }
+.admin-table th { text-align: left; font-size: 13px; letter-spacing: 0.06em; color: var(--muted); padding: 8px 10px; border-bottom: 3px solid var(--ink); background: var(--cream); }
+.admin-table td { padding: 4px 6px; border-bottom: 1px solid #eee8ff; }
+.admin-table td:first-child { width: 100%; }
+.admin-table tr.off td { background: #f6f4fb; }
+.admin-table tr.off .cell-edit { color: var(--muted); text-decoration: line-through; }
+.admin .cell-edit { width: 100%; border-color: transparent !important; background: transparent !important; }
+.admin .cell-edit:hover { border-color: #e4dff2 !important; }
+.admin .cell-edit:focus { border-color: var(--blue) !important; background: var(--paper) !important; outline: none; }
+.admin-table select { border-width: 2px; padding: 4px 6px; }
+.switch { width: 46px; height: 26px; border-radius: 999px; border: 3px solid var(--ink); background: #ddd6ee; position: relative; padding: 0; }
+.switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--paper); border: 2px solid var(--ink); transition: left 0.15s; }
+.switch.on { background: var(--teal); }
+.switch.on i { left: 21px; }
+.x-btn { background: none; border: none; font-size: 16px; font-weight: 900; color: var(--muted); padding: 4px 8px; }
+.x-btn:hover { color: #d6153b; }
+.toast.bad { background: #b3123a; }

@@ -2,12 +2,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { contestants, createGame, findByName, nextDeadline, reduce, viewFor } from "../shared/engine";
 import { buildDeck, SEED_PROMPTS } from "../shared/prompts";
+import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import type { Action, GameState } from "../shared/types";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   ASSETS: Fetcher;
+  DB: D1Database;
+  ADMIN_PASSWORD?: string;
 }
 
 type Attachment = { role: "tv" | "player"; playerId: string | null; token: string | null };
@@ -160,7 +163,7 @@ export class Room extends DurableObject<Env> {
         const action = { ...(msg.action ?? {}), playerId: att.playerId } as Action;
         if (action.type === "tick" || action.type === "join" || action.type === "connect" || action.type === "disconnect") return;
         // The server picks the prompts, never a phone.
-        if (action.type === "start") action.deck = buildDeck(SEED_PROMPTS, contestants(this.game).length, this.game.settings.tier, Math.random);
+        if (action.type === "start") action.deck = await this.dealDeck();
         await this.apply(action, ws);
         if (action.type === "kick" && !this.game.players[action.targetId]) {
           delete this.tokens[action.targetId];
@@ -219,6 +222,19 @@ export class Room extends DurableObject<Env> {
   }
 
   // ------------------------------------------------------------ internals
+
+  /** Prompts for a new game from the bank, preferring ones this room hasn't played yet. */
+  private async dealDeck() {
+    const g = this.game!;
+    let pool = SEED_PROMPTS;
+    try {
+      const rows = await loadPrompts(this.env.DB, g.settings.tier);
+      if (rows.length > 0) pool = rows;
+    } catch (e) {
+      console.error("Couldn't read the prompt bank; using the built-in prompts.", e);
+    }
+    return buildDeck(pool, contestants(g).length, g.settings.tier, Math.random, new Set(g.seen ?? []));
+  }
 
   private async apply(action: Action, ws?: WebSocket, reschedule = true) {
     if (!this.game) return;
@@ -327,6 +343,15 @@ export default {
       const code = ws[1].toUpperCase();
       if (!isRoomCode(code)) return new Response("Bad room code", { status: 400 });
       return roomStub(env, code).fetch(request);
+    }
+
+    if (url.pathname.startsWith("/api/admin/")) {
+      try {
+        return await handleAdmin(request, env, url.pathname);
+      } catch (e) {
+        console.error(e);
+        return json({ error: "Something went wrong on the server." }, 500);
+      }
     }
 
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);

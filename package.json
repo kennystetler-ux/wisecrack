@@ -5,13 +5,15 @@
   "description": "A family-friendly party game of funny answers and head-to-head votes. TV plus phones, on Cloudflare Workers + Durable Objects.",
   "type": "module",
   "scripts": {
-    "dev": "vite build && wrangler dev",
+    "dev": "vite build && wrangler d1 migrations apply wisecrack --local && wrangler dev",
     "build": "vite build",
     "deploy": "vite build && wrangler deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bots": "node scripts/bots.mjs",
-    "check": "node scripts/check-rooms.mjs"
+    "check": "node scripts/check-rooms.mjs",
+    "db:migrate": "wrangler d1 migrations apply wisecrack --remote",
+    "check:admin": "node scripts/check-admin.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",

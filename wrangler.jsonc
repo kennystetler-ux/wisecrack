@@ -3,7 +3,7 @@
   "name": "wisecrack",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
-  // The built web app: phone controller at /, TV screen at /tv.
+  // The built web app: phone controller at /, TV screen at /tv, prompt admin at /admin.
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
@@ -15,5 +15,10 @@
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // The prompt bank. The id is a placeholder until the real database is created at deploy
+  // (npx wrangler d1 create wisecrack); local dev doesn't need a real one.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "wisecrack", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
   "observability": { "enabled": true }
 }

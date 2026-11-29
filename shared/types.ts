@@ -188,6 +188,8 @@ export interface GameState {
   clockMs: number | null;
   /** The prompts this game uses, picked at the start. */
   deck: Deck | null;
+  /** Prompt ids this room has played, across games, so "play again" brings new ones. */
+  seen?: string[];
 }
 
 // ------------------------------------------------------------ what screens see
@@ -256,7 +258,7 @@ export interface FinalView {
   voters: string[];
 }
 
-export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final"> & { round: RoundView | null; final: FinalView | null };
+export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final" | "seen"> & { round: RoundView | null; final: FinalView | null };
 
 export type Action =
   | { type: "join"; playerId: string; name: string }
