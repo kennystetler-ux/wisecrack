@@ -684,3 +684,101 @@ button { cursor: pointer; }
 .host-bar { margin-top: 26px; }
 .host-bar .link-btn.strong { font-size: 18px; }
 .link-btn { background: none; border: none; color: var(--ink); text-decoration: underline; font-size: 17px; font-weight: 800; display: block; margin: 12px auto 0; }
+
+/* ------------------------------------------------------------ phone: final round */
+.final-field { display: flex; align-items: center; gap: 10px; }
+.final-field .num { font-family: var(--display); font-size: 26px; width: 22px; text-align: center; }
+.final-field input {
+  flex: 1;
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 800;
+  padding: 10px 12px;
+  border: 4px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.final-field input:focus { background: #fff; border-color: var(--blue); }
+.entry-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--paper);
+  border: 4px solid var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 6px 0 var(--ink);
+  padding: 12px 52px 12px 16px;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+.entry-btn.on { background: var(--yellow); transform: translateY(3px); box-shadow: 0 3px 0 var(--ink); }
+.entry-btn.mine { opacity: 0.55; }
+.entry-btn .tag { font-size: 12px; position: absolute; right: 12px; top: 12px; }
+.entry-line { display: block; overflow-wrap: anywhere; }
+.entry-line + .entry-line { border-top: 2px dashed #e4dff2; margin-top: 4px; padding-top: 4px; }
+.vote-mark {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--yellow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+}
+.sticky-send {
+  position: -webkit-sticky;
+  position: sticky;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  padding-top: 6px;
+}
+
+/* ------------------------------------------------------------ TV: final round, winner */
+.scores-wrap { width: 100%; display: flex; justify-content: center; }
+.writing .prompt-card { font-size: calc(var(--u) * 3.6); }
+
+.final-grid {
+  display: grid;
+  gap: calc(var(--u) * 1.6);
+  margin-top: calc(var(--u) * 2.4);
+  font-size: calc(var(--u) * 2.6);
+}
+.final-grid.m { font-size: calc(var(--u) * 2); gap: calc(var(--u) * 1.2); }
+.final-grid.s { font-size: calc(var(--u) * 1.45); gap: calc(var(--u) * 0.9); margin-top: calc(var(--u) * 1.6); }
+.final-grid.xs { font-size: calc(var(--u) * 1.05); gap: calc(var(--u) * 0.6); margin-top: calc(var(--u) * 1.2); }
+.final-card {
+  padding: 0.55em 0.8em;
+  border-width: calc(var(--u) * 0.3);
+  border-radius: calc(var(--u) * 1.4);
+  box-shadow: 0 calc(var(--u) * 0.5) 0 var(--ink);
+  font-family: var(--display);
+  line-height: 1.15;
+  animation: pop-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+  overflow-wrap: anywhere;
+}
+.final-line + .final-line { border-top: calc(var(--u) * 0.15) dashed #e4dff2; margin-top: 0.25em; padding-top: 0.25em; }
+.final-card.best { background: var(--yellow); transform: rotate(-1.5deg) scale(1.04); --tilt: -1.5deg; }
+.final-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5em; margin-top: 0.5em; font-size: 0.75em; }
+.final-foot .sticker { font-size: 1em; }
+.final-votes { font-family: var(--body); font-weight: 900; white-space: nowrap; }
+
+.winner-screen { flex: 1; min-height: 0; display: flex; align-items: center; gap: calc(var(--u) * 4); }
+.winner-left { width: 40%; display: flex; flex-direction: column; align-items: center; text-align: center; gap: calc(var(--u) * 2); }
+.winner-left .round-title { font-size: calc(var(--u) * 9); --tilt: -4deg; }
+.winner-names { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--u) * 1); }
+.winner-sticker { font-size: calc(var(--u) * 5); animation: pop-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.4s both, bob 3s ease-in-out 1s infinite; }
+.winner-score { font-family: var(--display); font-size: calc(var(--u) * 3); color: var(--paper); -webkit-text-stroke: 0.08em var(--ink); paint-order: stroke fill; }
+.winner-screen .scores-wrap { flex: 1; }
+.winner-screen .score-list { width: 100%; }
+/* The vote bar floats over the entries, so it stays solid even before it's ready. */
+.sticky-send .btn:disabled { opacity: 1; background: #d9f3ef; color: var(--muted); }

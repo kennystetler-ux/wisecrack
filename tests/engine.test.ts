@@ -179,14 +179,65 @@ describe("round 1", () => {
     expect((v as unknown as { deck?: unknown }).deck).toBeUndefined();
   });
 
-  it("goes back to the lobby after the scores, with late joiners as players", () => {
-    let s = answerAll(startedGame(3));
+  it("plays round 2 at double points, then the final, then game over", () => {
+    let s = answerAll(startedGame(4));
     s = join(s, "latecomer1");
     expect(s.players.latecomer1.audience).toBe(true);
     for (let i = 0; i < 20 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
-    s = act(s, { type: "next", playerId: ids(3)[0] });
+    expect(s.round!.n).toBe(1);
+    // The scoreboard moves on by itself to round 2.
+    s = act(s, { type: "tick" }, 13_000);
+    expect(s.phase).toBe("answer");
+    expect(s.round!.n).toBe(2);
+    expect(s.round!.mult).toBe(2);
+    s = answerAll(s);
+    s = act(s, { type: "tick" }, 3000);
+    const m = currentMatchup(s)!;
+    for (const id of Object.keys(s.players).filter((id) => !m.authors.includes(id))) s = act(s, { type: "vote", playerId: id, side: 0 });
+    expect(s.round!.matchups.find((x) => x.id === m.id)!.result!.points).toEqual([2500, 0]);
+    for (let i = 0; i < 20 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
+    // Host skips the scoreboard: on to the final.
+    s = act(s, { type: "next", playerId: ids(4)[0] });
+    expect(s.phase).toBe("finalAnswer");
+    expect(viewFor(s, "tv").final!.prompt).toBeTruthy();
+    // The audience doesn't answer.
+    expect(reduce(s, { type: "finalAnswer", playerId: "latecomer1", answers: ["a", "b", "c"] }, clock).error).toBeTruthy();
+    expect(reduce(s, { type: "finalAnswer", playerId: ids(4)[0], answers: ["a", "", "c"] }, clock).error).toMatch(/all 3/);
+    for (const id of ids(4)) s = act(s, { type: "finalAnswer", playerId: id, answers: [`${id} 1`, `${id} 2`, `${id} 3`] });
+    expect(s.phase).toBe("finalVote");
+    // Everyone (audience too) gives 3 votes, never to themselves.
+    const v0 = viewFor(s, ids(4)[0]).final!;
+    expect(v0.myVoteCount).toBe(3);
+    const ownKey = v0.entries.find((e) => e.mine)!.key;
+    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [ownKey, (ownKey + 1) % 4, (ownKey + 2) % 4] }, clock).error).toMatch(/own/);
+    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [(ownKey + 1) % 4] }, clock).error).toMatch(/Pick 3/);
+    expect(v0.entries.every((e) => e.author === null)).toBe(true);
+    const before = { ...Object.fromEntries(Object.values(s.players).map((p) => [p.id, p.score])) };
+    for (const id of [...ids(4), "latecomer1"]) {
+      const v = viewFor(s, id).final!;
+      const keys = v.entries.filter((e) => !e.mine).slice(0, 3).map((e) => e.key);
+      s = act(s, { type: "finalVote", playerId: id, keys });
+    }
+    expect(s.phase).toBe("finalReveal");
+    const total = Object.values(s.final!.result!).reduce((a, r) => a + r.votes, 0);
+    expect(total).toBe(15);
+    for (const [id, r] of Object.entries(s.final!.result!)) expect(s.players[id].score - before[id]).toBe(r.votes * 300);
+    s = act(s, { type: "tick" }, 13_000);
+    expect(s.phase).toBe("gameOver");
+    // Play again: back to the lobby, scores cleared, the audience joins in.
+    s = act(s, { type: "next", playerId: ids(4)[0] });
     expect(s.phase).toBe("lobby");
     expect(s.players.latecomer1.audience).toBe(false);
     expect(Object.values(s.players).every((p) => p.score === 0)).toBe(true);
+  });
+
+  it("gives fewer final votes when there aren't three other entries", () => {
+    let s = answerAll(startedGame(3));
+    for (let i = 0; i < 40 && s.phase !== "finalAnswer"; i++) {
+      if (s.phase === "answer") s = answerAll(s);
+      s = act(s, { type: "tick" }, 60_000);
+    }
+    for (const id of ids(3)) s = act(s, { type: "finalAnswer", playerId: id, answers: ["x", "y", "z"] });
+    expect(viewFor(s, ids(3)[0]).final!.myVoteCount).toBe(2);
   });
 });

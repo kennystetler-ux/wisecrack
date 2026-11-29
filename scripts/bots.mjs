@@ -1,12 +1,16 @@
 // Fills a room with bot players so one person can play-test the game.
-// Usage: npm run bots -- [botCount] [baseUrl] [roomCode]
+// Usage: npm run bots -- [botCount] [baseUrl] [roomCode] [--auto]
 //   (defaults: 5 bots, http://127.0.0.1:8787, a new room)
 //
 // Without a room code it creates a room and prints the TV and phone links. The bots
 // wait until a human joins (so the human is the host), then join.
-const COUNT = Number(process.argv[2] ?? 5);
-const BASE = process.argv[3] ?? "http://127.0.0.1:8787";
-const GIVEN_CODE = process.argv[4]?.toUpperCase();
+// --auto: don't wait for a human. The first bot hosts, starts with short clocks, and
+// the bots play a whole game by themselves (handy for watching the TV).
+const AUTO = process.argv.includes("--auto");
+const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const COUNT = Number(args[0] ?? 5);
+const BASE = args[1] ?? "http://127.0.0.1:8787";
+const GIVEN_CODE = args[2]?.toUpperCase();
 const WS_BASE = BASE.replace(/^http/, "ws");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
@@ -17,6 +21,7 @@ const NAMES = [
   "Rivet Ray", "Zippy Zoe", "Cog Cora", "Fuse Fred", "Volt Vera", "Gear Gus", "Nano Nell", "Sparky Sue",
   "Modem Mo", "Disk Dina", "Buzz Bo", "Ohm Olive", "Pixel Pete", "Data Dee",
 ];
+const SHORT = ["Pickles", "A kazoo", "Bubble wrap", "Grandma", "Glitter", "A nap", "Tacos", "Socks", "A llama", "Jelly beans", "Disco", "Lasers", "Mud", "Ketchup", "A unicycle", "Rubber ducks"];
 const id = (p) => `${p}${Math.random().toString(36).slice(2, 12)}`;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -76,12 +81,12 @@ console.log(`
 
 const watcher = connect(code, { role: "tv" });
 await watcher.open;
-await new Promise((resolve) => {
+if (!AUTO) await new Promise((resolve) => {
   const check = (s) => { if (Object.keys(s.players).length > 0) resolve(); };
   watcher.onState = check;
   if (watcher.state) check(watcher.state);
 });
-log("A player joined. Sending in the bots...");
+log(AUTO ? "Bots are joining and will play by themselves..." : "A player joined. Sending in the bots...");
 
 const bots = [];
 for (let i = 0; i < COUNT; i++) {
@@ -94,10 +99,35 @@ for (let i = 0; i < COUNT; i++) {
 }
 log(`${bots.length} bots are in.`);
 
+if (AUTO) {
+  const host = bots[0];
+  host.act({ type: "settings", patch: { answerSecs: 30, voteSecs: 10 } });
+  await sleep(800);
+  host.act({ type: "start" });
+  log("Game started.");
+  let over = false;
+  watcher.onState = (s) => {
+    if (s.phase === "gameOver" && !over) log("Game over.");
+    over = s.phase === "gameOver";
+  };
+}
+
 // Play: answer prompts, vote, at an easygoing human pace.
 for (const b of bots) {
   const busy = new Set();
   b.onState = (s) => {
+    const f = s.final;
+    if (s.phase === "finalAnswer" && f && !f.mine && !s.players[b.you]?.audience && !busy.has("fa")) {
+      busy.add("fa");
+      const three = [pick(SHORT), pick(SHORT), pick(SHORT)];
+      setTimeout(() => b.act({ type: "finalAnswer", answers: three }), rand(4000, 15000));
+    }
+    if (s.phase === "finalVote" && f && f.myVoteCount > 0 && !f.myVotes && !busy.has("fv")) {
+      busy.add("fv");
+      const keys = f.entries.filter((e) => !e.mine).map((e) => e.key).sort(() => Math.random() - 0.5).slice(0, f.myVoteCount);
+      setTimeout(() => b.act({ type: "finalVote", keys }), rand(3000, 10000));
+    }
+    if (s.phase === "lobby") busy.clear();
     const r = s.round;
     if (!r) return;
     if (s.phase === "answer") {
@@ -105,7 +135,8 @@ for (const b of bots) {
         const key = `a${r.n}-${q.id}`;
         if (q.answer !== null || busy.has(key)) continue;
         busy.add(key);
-        setTimeout(() => b.act({ type: "answer", matchupId: q.id, text: pick(ANSWERS) }), rand(3000, 14000) + busy.size * 2000);
+        const nth = r.mine.indexOf(q);
+        setTimeout(() => b.act({ type: "answer", matchupId: q.id, text: pick(ANSWERS) }), rand(3000, 12000) + nth * 4000);
       }
     }
     if (s.phase === "vote") {

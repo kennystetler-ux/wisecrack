@@ -175,13 +175,21 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
   const r = s.round;
   if (!r) return null;
   const cur = r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
+  const f = s.final;
   return (
     <>
       <div className="tv-top">
         <Logo size="calc(var(--u) * 3.6)" />
         <div className="room-chip">{location.host}<b>{code}</b></div>
       </div>
-      {s.phase === "answer" && <Writing s={s} now={now} />}
+      {s.phase === "answer" && (
+        <Writing s={s} now={now} title={`ROUND ${r.n}`} sub={r.n === 2 ? "Double points! Answer on your phone." : "Answer on your phone!"} done={r.done} />
+      )}
+      {s.phase === "finalAnswer" && f && (
+        <Writing s={s} now={now} title="FINAL ROUND" sub="Everyone answers this one, three times!" done={f.done} prompt={f.prompt} />
+      )}
+      {(s.phase === "finalVote" || s.phase === "finalReveal") && f && <FinalBoard s={s} now={now} />}
+      {s.phase === "gameOver" && <Winner s={s} />}
       {s.phase === "answersIn" && <Banner text="Answers are in!" />}
       {(s.phase === "vote" || s.phase === "reveal") && cur && <Face s={s} m={cur} now={now} key={cur.id} />}
       {s.phase === "scores" && <Scores s={s} />}
@@ -203,21 +211,23 @@ function useSeconds(s: GameView, now: () => number) {
   return secondsLeft(now(), s.deadline, null);
 }
 
-function Writing({ s, now }: { s: GameView; now: () => number }) {
+function Writing({ s, now, title, sub, done: doneIds, prompt }: {
+  s: GameView; now: () => number; title: string; sub: string; done: string[]; prompt?: string;
+}) {
   const left = useSeconds(s, now);
-  const r = s.round!;
   const people = contestants(s);
-  const done = new Set(r.done);
+  const done = new Set(doneIds);
   const size = people.length > 20 ? " crowd" : people.length > 10 ? " many" : "";
   return (
     <div className="writing">
       <div className="writing-head">
         <div>
-          <div className="round-title pop">ROUND {r.n}</div>
-          <div className="round-sub">Answer on your phone!</div>
+          <div className="round-title pop">{title}</div>
+          <div className="round-sub">{sub}</div>
         </div>
         <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 11)" />
       </div>
+      {prompt && <div className="card prompt-card pop" style={{ flex: "none" }}>{prompt}</div>}
       <div className={`roster-grid${size}`}>
         {people.map((p) => (
           <span key={p.id} className={`sticker writer${done.has(p.id) ? " done" : ""}`} style={{ background: done.has(p.id) ? p.color : "#fff" }}>
@@ -290,14 +300,88 @@ function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number })
   );
 }
 
+function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
+  const left = useSeconds(s, now);
+  const f = s.final!;
+  const revealed = s.phase === "finalReveal";
+  const top = Math.max(0, ...f.entries.map((e) => e.votes ?? 0));
+  // After the reveal, most votes first.
+  const entries = revealed ? f.entries.slice().sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0)) : f.entries;
+  const n = entries.length;
+  // Sized so every entry fits on one screen, up to ~30 players.
+  const cols = n <= 4 ? n : n <= 12 ? 4 : n <= 30 ? 6 : 8;
+  const size = n <= 4 ? "" : n <= 8 ? " m" : n <= 18 ? " s" : " xs";
+  const voters = f.voters.map((id) => s.players[id]).filter(Boolean) as Player[];
+  const voted = new Set(f.voted);
+  return (
+    <div className="face">
+      <div className="face-top">
+        <div className="matchup-count">FINAL</div>
+        <div className="card prompt-card pop">{f.prompt}</div>
+        <div className="face-timer">{!revealed && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
+      </div>
+      <div className={`final-grid${size}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+        {entries.map((e, i) => {
+          const author = e.author ? s.players[e.author] : null;
+          const best = revealed && top > 0 && e.votes === top;
+          return (
+            <div key={e.key} className={`card final-card${best ? " best" : ""}`} style={{ animationDelay: `${(revealed ? n - i : i) * 0.06}s` }}>
+              {e.answers.map((a, j) => <div key={j} className="final-line">{a}</div>)}
+              {revealed && (
+                <div className="final-foot">
+                  {author && <Sticker name={author.name} color={author.color} />}
+                  <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {!revealed && (
+        <div className="voter-row" style={{ marginTop: "auto" }}>
+          {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Winner({ s }: { s: GameView }) {
+  const list = ranked(contestants(s));
+  const winners = list.filter((p) => p.place === 1);
+  return (
+    <div className="winner-screen">
+      <div className="winner-left">
+        <div className="round-title pop">{winners.length > 1 ? "WINNERS!" : "WINNER!"}</div>
+        <div className="winner-names">
+          {winners.map((w) => (
+            <span key={w.id} className="sticker winner-sticker" style={{ background: w.color }}>{w.name}</span>
+          ))}
+        </div>
+        <div className="winner-score">{winners[0]?.score ?? 0} points</div>
+      </div>
+      <ScoreList list={list} />
+      <Confetti x={25} y={35} count={140} />
+    </div>
+  );
+}
+
 function Scores({ s }: { s: GameView }) {
   const r = s.round!;
   const list = ranked(contestants(s));
-  const top = Math.max(1, ...list.map((p) => p.score));
-  const twoCols = list.length > 10;
   return (
     <div className="scores">
       <div className="round-title pop">SCORES</div>
+      <ScoreList list={list} gained={r.gained} />
+    </div>
+  );
+}
+
+function ScoreList({ list, gained }: { list: (Player & { place: number })[]; gained?: Record<string, number> }) {
+  const top = Math.max(1, ...list.map((p) => p.score));
+  const twoCols = list.length > 10;
+  return (
+    <div className="scores-wrap">
       <div className={`score-list${twoCols ? " two" : ""}`} style={{ ["--rows" as string]: Math.ceil(list.length / 2) }}>
         {list.map((p, i) => (
           <div key={p.id} className="score-row" style={{ animationDelay: `${0.15 + (list.length - i) * 0.06}s` }}>
@@ -308,7 +392,7 @@ function Scores({ s }: { s: GameView }) {
               </span>
             </span>
             <span className="score-num">{p.score}</span>
-            <span className="score-gain">{r.gained[p.id] ? `+${r.gained[p.id]}` : ""}</span>
+            <span className="score-gain">{gained?.[p.id] ? `+${gained[p.id]}` : ""}</span>
           </div>
         ))}
       </div>

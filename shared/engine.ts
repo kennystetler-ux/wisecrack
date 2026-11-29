@@ -1,14 +1,16 @@
 // The game rules: a pure reducer from (state, action, time) to the next state.
 import {
-  ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX,
-  PLAYER_COLORS, REVEAL_MS, SETTING_LIMITS, SWEEP_BONUS, SWEEP_REVEAL_MS,
-  type Action, type GameState, type GameView, type Matchup, type MatchupView, type Player, type RoundView, type Settings,
+  ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, FINAL_ANSWER_MAX, FINAL_ANSWERS, FINAL_REVEAL_MS, FINAL_VOTE_POINTS,
+  FINAL_VOTES, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX, PLAYER_COLORS, REVEAL_MS, SCORES_MS, SETTING_LIMITS,
+  SWEEP_BONUS, SWEEP_REVEAL_MS,
+  type Action, type FinalView, type GameState, type GameView, type Matchup, type MatchupView, type Player, type RoundView,
+  type Settings,
 } from "./types";
 
 export function createGame(code: string, seed: number): GameState {
   return {
     code, seed, rng: 0, seq: 0, phase: "lobby", players: {}, hostId: null, settings: { ...DEFAULT_SETTINGS },
-    round: null, deadline: null, clockMs: null, deck: null,
+    round: null, final: null, deadline: null, clockMs: null, deck: null,
   };
 }
 
@@ -36,7 +38,7 @@ export function actingHost(s: Who): string | null {
 export const isHost = (s: Who, id: string) => actingHost(s) === id;
 
 export const cleanName = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
-export const cleanAnswer = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, ANSWER_MAX);
+export const cleanAnswer = (raw: string, max = ANSWER_MAX) => raw.replace(/\s+/g, " ").trim().slice(0, max);
 const sameName = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 export const findByName = (s: Pick<GameState, "players">, name: string): Player | undefined =>
   Object.values(s.players).find((p) => sameName(p.name, cleanName(name)));
@@ -184,6 +186,52 @@ function scoreOffscreen(s: GameState) {
 function finishRound(s: GameState, now: number) {
   scoreOffscreen(s);
   s.phase = "scores";
+  setClock(s, now, SCORES_MS);
+}
+
+// ------------------------------------------------------------ the final round
+
+/** How many votes someone gets in the final: 3, or fewer if there aren't 3 other entries. */
+export const finalVoteCount = (s: Pick<GameState, "final">, voter: string): number => {
+  const f = s.final;
+  if (!f) return 0;
+  return Math.min(FINAL_VOTES, f.order.filter((id) => id !== voter).length);
+};
+const finalVoters = (s: GameState) => Object.keys(s.players).filter((id) => finalVoteCount(s, id) > 0);
+
+function startFinal(s: GameState, now: number) {
+  const q = s.deck?.final[0];
+  if (!q) return gameOver(s, now);
+  s.final = { promptId: q.id, prompt: q.text, entries: {}, order: [], votes: {}, result: null };
+  s.phase = "finalAnswer";
+  setClock(s, now, s.settings.answerSecs * 1000);
+}
+
+function startFinalVote(s: GameState, now: number) {
+  const f = s.final!;
+  f.order = shuffle(s, Object.keys(f.entries));
+  if (f.order.length === 0) return gameOver(s, now);
+  if (finalVoters(s).length === 0) return decideFinal(s, now);
+  s.phase = "finalVote";
+  setClock(s, now, s.settings.voteSecs * 2000);
+}
+
+function decideFinal(s: GameState, now: number) {
+  const f = s.final!;
+  const result: Record<string, { votes: number; points: number }> = {};
+  for (const id of f.order) result[id] = { votes: 0, points: 0 };
+  for (const picks of Object.values(f.votes)) for (const id of picks) if (result[id]) result[id].votes++;
+  for (const [id, r] of Object.entries(result)) {
+    r.points = r.votes * FINAL_VOTE_POINTS;
+    if (s.players[id]) s.players[id].score += r.points;
+  }
+  f.result = result;
+  s.phase = "finalReveal";
+  setClock(s, now, FINAL_REVEAL_MS);
+}
+
+function gameOver(s: GameState, now: number) {
+  s.phase = "gameOver";
   setClock(s, now, null);
 }
 
@@ -199,6 +247,14 @@ function advance(s: GameState, now: number) {
     case "reveal":
       s.round!.current++;
       return startMatchup(s, now);
+    case "scores":
+      return s.round!.n === 1 ? startRound(s, 2, now) : startFinal(s, now);
+    case "finalAnswer":
+      return startFinalVote(s, now);
+    case "finalVote":
+      return decideFinal(s, now);
+    case "finalReveal":
+      return gameOver(s, now);
     default:
       return;
   }
@@ -212,6 +268,11 @@ function settle(s: GameState, now: number) {
     const m = currentMatchup(s)!;
     const here = votersFor(s, m).filter((id) => s.players[id].connected);
     if (here.length > 0 && here.every((id) => m.votes[id] !== undefined)) decide(s, m, now);
+  } else if (s.phase === "finalAnswer" && contestants(s).every((p) => s.final!.entries[p.id])) {
+    startFinalVote(s, now);
+  } else if (s.phase === "finalVote") {
+    const here = finalVoters(s).filter((id) => s.players[id].connected);
+    if (here.length > 0 && here.every((id) => s.final!.votes[id])) decideFinal(s, now);
   }
 }
 
@@ -222,6 +283,7 @@ function backToLobby(s: GameState) {
   }
   s.phase = "lobby";
   s.round = null;
+  s.final = null;
   s.deck = null;
   s.deadline = null;
   s.clockMs = null;
@@ -230,8 +292,33 @@ function backToLobby(s: GameState) {
 // ------------------------------------------------------------ what each screen sees
 
 export function viewFor(s: GameState, viewer: string): GameView {
-  const { seed: _seed, rng: _rng, deck: _deck, round, ...rest } = s;
-  return { ...rest, round: round ? roundView(s, viewer) : null };
+  const { seed: _seed, rng: _rng, deck: _deck, round, final, ...rest } = s;
+  return { ...rest, round: round ? roundView(s, viewer) : null, final: final ? finalView(s, viewer) : null };
+}
+
+function finalView(s: GameState, viewer: string): FinalView {
+  const f = s.final!;
+  const decided = f.result !== null;
+  const myPicks = f.votes[viewer] ?? null;
+  const voting = s.phase === "finalVote";
+  return {
+    prompt: f.prompt,
+    done: contestants(s).filter((p) => f.entries[p.id]).map((p) => p.id),
+    mine: f.entries[viewer]?.answers ?? null,
+    entries: f.order.map((id, key) => ({
+      key,
+      answers: f.entries[id].answers,
+      author: decided ? id : null,
+      mine: id === viewer,
+      votes: decided ? f.result![id].votes : null,
+      voters: decided ? Object.keys(f.votes).filter((v) => f.votes[v].includes(id)) : null,
+      points: decided ? f.result![id].points : null,
+    })),
+    myVoteCount: finalVoteCount(s, viewer),
+    myVotes: myPicks ? myPicks.map((id) => f.order.indexOf(id)) : null,
+    voted: voting ? Object.keys(f.votes) : [],
+    voters: voting ? finalVoters(s) : [],
+  };
 }
 
 function roundView(s: GameState, viewer: string): RoundView {
@@ -385,9 +472,34 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       return done();
     }
 
+    case "finalAnswer": {
+      if (s.phase !== "finalAnswer" || !s.final) return fail("Answering is over.");
+      const me = s.players[action.playerId];
+      if (!me || me.audience) return fail("You're in the audience this game.");
+      if (s.final.entries[action.playerId]) return fail("You already answered.");
+      const answers = (Array.isArray(action.answers) ? action.answers : []).slice(0, FINAL_ANSWERS).map((a) => cleanAnswer(String(a ?? ""), FINAL_ANSWER_MAX));
+      if (answers.length < FINAL_ANSWERS || answers.some((a) => !a)) return fail(`Fill in all ${FINAL_ANSWERS} answers.`);
+      s.final.entries[action.playerId] = { answers, at: now };
+      return done();
+    }
+
+    case "finalVote": {
+      if (s.phase !== "finalVote" || !s.final) return fail("Voting is closed.");
+      const f = s.final;
+      if (f.votes[action.playerId]) return fail("You already voted.");
+      const want = finalVoteCount(s, action.playerId);
+      if (want === 0) return fail("There's nothing for you to vote on.");
+      const keys = Array.isArray(action.keys) ? action.keys : [];
+      const picks = Array.from(new Set(keys)).map((k) => f.order[k]);
+      if (picks.length !== want || picks.some((id) => !id)) return fail(`Pick ${want} answers.`);
+      if (picks.includes(action.playerId)) return fail("You can't vote for your own answers.");
+      f.votes[action.playerId] = picks;
+      return done();
+    }
+
     case "next": {
       if (!isHost(s, action.playerId)) return fail("Only the host can do that.");
-      if (s.phase === "scores") {
+      if (s.phase === "gameOver") {
         backToLobby(s);
         return done();
       }

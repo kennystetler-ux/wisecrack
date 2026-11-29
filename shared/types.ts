@@ -62,6 +62,16 @@ export const REVEAL_MS = 7000;
 export const SWEEP_REVEAL_MS = 9000;
 /** A short beat on the TV between the last answer and the first matchup. */
 export const ANSWERS_IN_MS = 2500;
+/** The scoreboard after rounds 1 and 2 moves on by itself after this (the host can go sooner). */
+export const SCORES_MS = 12000;
+/** Each final-round answer (there are three) is short. */
+export const FINAL_ANSWER_MAX = 30;
+export const FINAL_ANSWERS = 3;
+/** Votes each person spreads in the final. */
+export const FINAL_VOTES = 3;
+/** Points per final-round vote. */
+export const FINAL_VOTE_POINTS = 300;
+export const FINAL_REVEAL_MS = 12000;
 
 /** Bright, distinct colors that read with dark text on top. Assigned in join order. */
 export const PLAYER_COLORS = [
@@ -129,7 +139,34 @@ export type Phase =
   /** The votes, authors and points for that matchup. */
   | "reveal"
   /** The scoreboard after a round. */
-  | "scores";
+  | "scores"
+  /** Final round: everyone answers the same prompt three times. */
+  | "finalAnswer"
+  /** Everyone spreads their votes across the final entries. */
+  | "finalVote"
+  /** Final votes, authors and points. */
+  | "finalReveal"
+  /** The winner, and the final standings. */
+  | "gameOver";
+
+/** One person's three answers to the final prompt. */
+export interface FinalEntry {
+  answers: string[];
+  at: number;
+}
+
+export interface FinalRound {
+  promptId: string;
+  prompt: string;
+  /** Entry owner id -> their answers. */
+  entries: Record<string, FinalEntry>;
+  /** Entry owner ids in the order everyone sees them. Set when voting starts. */
+  order: string[];
+  /** Voter id -> entry owner ids they voted for. */
+  votes: Record<string, string[]>;
+  /** Entry owner id -> votes and points, once decided. */
+  result: Record<string, { votes: number; points: number }> | null;
+}
 
 export interface GameState {
   code: string;
@@ -144,6 +181,7 @@ export interface GameState {
   hostId: string | null;
   settings: Settings;
   round: Round | null;
+  final: FinalRound | null;
   /** When the current phase ends by itself (server time), or null. */
   deadline: number | null;
   /** How long the current phase's clock is, for timer rings. */
@@ -188,7 +226,37 @@ export interface RoundView {
   gained: Record<string, number>;
 }
 
-export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck"> & { round: RoundView | null };
+export interface FinalEntryView {
+  /** Position in the order everyone sees. */
+  key: number;
+  answers: string[];
+  /** Who wrote it: only after the reveal. */
+  author: string | null;
+  mine: boolean;
+  votes: number | null;
+  voters: string[] | null;
+  points: number | null;
+}
+
+export interface FinalView {
+  prompt: string;
+  /** Contestants who've sent their answers. */
+  done: string[];
+  /** The viewer's own answers, once sent. */
+  mine: string[] | null;
+  /** Entries, once voting starts. */
+  entries: FinalEntryView[];
+  /** How many votes the viewer has to give (0 if none). */
+  myVoteCount: number;
+  /** Entry keys the viewer voted for. */
+  myVotes: number[] | null;
+  /** Who has voted, while voting. */
+  voted: string[];
+  /** Everyone who may vote. */
+  voters: string[];
+}
+
+export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final"> & { round: RoundView | null; final: FinalView | null };
 
 export type Action =
   | { type: "join"; playerId: string; name: string }
@@ -200,6 +268,8 @@ export type Action =
   | { type: "start"; playerId: string; deck?: Deck }
   | { type: "answer"; playerId: string; matchupId: number; text: string }
   | { type: "vote"; playerId: string; side: 0 | 1 }
+  | { type: "finalAnswer"; playerId: string; answers: string[] }
+  | { type: "finalVote"; playerId: string; keys: number[] }
   /** Host: move on now (end a reveal or the scoreboard early). */
   | { type: "next"; playerId: string }
   | { type: "lobby"; playerId: string }
