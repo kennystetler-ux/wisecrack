@@ -1,0 +1,42 @@
+# Wisecrack! — notes for Claude
+
+A family-friendly party game: everyone writes funny answers to prompts on their
+phones, then votes head-to-head on the TV. Cloudflare Workers + one Durable Object
+per room, the same room system as Reprise! (`../SIng Encore Game`).
+
+- `shared/engine.ts`: the rules, a pure reducer `reduce(state, action, now)`.
+- `worker/index.ts`: the Worker and the `Room` Durable Object (sockets, storage, alarm).
+- `web/src/tv.tsx`: the TV at `/tv` (creates the room). `web/src/phone.tsx`: phones at `/`.
+
+## Commands
+
+- `npm test`, `npm run typecheck` before every commit.
+- `npm run dev` serves everything at http://127.0.0.1:8787 (`npm run build` after
+  changing the screens; the Worker reloads on save).
+- `npm run bots -- 8 [baseUrl] [ROOM]`: bots join once a human is in (the human hosts).
+- `npm run check -- [baseUrl]`: joins, rejoin-by-name, seat tokens, removal, closed rooms.
+
+## Product rules
+
+- First to join is the host. While the host's phone is offline, the longest-here
+  online player stands in (`actingHost`), so a locked phone never stalls the game.
+- Rejoin: a phone keeps its seat (pid + token) per room in localStorage. A different
+  phone gets a seat back by typing the same name: in the lobby only if that seat is
+  offline; after the start, always (the old phone is told and stops).
+- Late joiners are audience: they vote, they don't answer, and play the next game.
+- Design for up to ~30 players. No player cap besides a 100-person safety limit.
+- Old phones: build targets Safari 13 / Chrome 80. Avoid `structuredClone`, `.at()`,
+  `crypto.randomUUID` in client code. Big buttons, large type.
+- Visual style is our own bright sticker look. Mechanics follow the classic
+  answer-and-vote party format, but never its name, logo, characters or art; a 100%
+  sweep is "CLEAN SWEEP!".
+
+## Realtime and cost rules (free plan)
+
+Read `REALTIME-GUIDE.md` before touching `worker/index.ts` or `web/src/common/net.ts`.
+Daily caps reset 00:00 UTC: 100k DO requests, 100k DO rows written, 13,000 GB-s,
+100k Worker requests; incoming WebSocket messages count 20:1, outgoing are free.
+One hibernatable socket per screen; `ping` answered by auto-response; timers run on
+the screens from server deadlines; one alarm, never in the past; one row per real
+change. When the server is done with a screen it sends `closed` and the screen
+closes its own end (a server-started close leaves sockets half-closed).
