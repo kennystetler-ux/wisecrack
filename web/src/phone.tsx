@@ -234,7 +234,7 @@ function Lobby({ s, me, act }: { s: GameView; me: string; act: (a: ClientAction)
       <div className="card you-card stack">
         <div className="big">{meP.audience ? "You're in the audience!" : "You're in!"}</div>
         <div className="waiting">
-          {meP.audience ? "You'll vote this game and play the next one." : host ? `Waiting for ${s.players[host].name} to start.` : "Waiting for the host."}
+          {meP.audience ? "You'll vote on everyone's answers." : host ? `Waiting for ${s.players[host].name} to start.` : "Waiting for the host."}
         </div>
       </div>
     );
@@ -308,21 +308,28 @@ function Seg<T extends string | boolean>({ label, value, options, onChange }: { 
 function PeopleCard({ s, me, act }: { s: GameView; me: string; act: (a: ClientAction) => void }) {
   const [open, setOpen] = useState(false);
   const people = Object.values(s.players).sort((a, b) => a.joinedAt - b.joinedAt);
+  const playing = people.filter((p) => !p.audience);
+  const watching = people.filter((p) => p.audience);
+  const row = (p: (typeof people)[number]) => (
+    <div key={p.id} className="person">
+      <span className={`sticker${p.connected ? "" : " offline"}`} style={{ background: p.color }}>{p.name}</span>
+      <span className="spacer" />
+      <button className="small-btn" onClick={() => act({ type: "setAudience", targetId: p.id, audience: !p.audience })}>{p.audience ? "Play" : "Watch"}</button>
+      {p.id !== me && (
+        <button className="x" aria-label={`Remove ${p.name}`} onClick={() => { if (confirm(`Remove ${p.name}?`)) act({ type: "kick", targetId: p.id }); }}>✕</button>
+      )}
+    </div>
+  );
   return (
     <div className="card">
       <button className="section-btn" onClick={() => setOpen(!open)}>
-        <span>Players ({people.length})</span><span>{open ? "▴" : "▾"}</span>
+        <span>{s.settings.teamMode ? "Teams" : "Players"} ({playing.length}){watching.length > 0 && ` + ${watching.length} watching`}</span><span>{open ? "▴" : "▾"}</span>
       </button>
       {open && (
         <div className="people" style={{ marginTop: 10 }}>
-          {people.map((p) => (
-            <span key={p.id} className={`sticker${p.connected ? "" : " offline"}`} style={{ background: p.color }}>
-              {p.name}
-              {p.id !== me && (
-                <button className="x" aria-label={`Remove ${p.name}`} onClick={() => { if (confirm(`Remove ${p.name}?`)) act({ type: "kick", targetId: p.id }); }}>✕</button>
-              )}
-            </span>
-          ))}
+          {playing.map(row)}
+          {watching.length > 0 && <div className="people-sub">Watching (they vote)</div>}
+          {watching.map(row)}
         </div>
       )}
     </div>
@@ -338,9 +345,14 @@ function Play({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () 
   const amHost = isHost(s, me);
   const r = s.round!;
   const cur = r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
+  const hostId = actingHost(s);
+  const host = hostId ? s.players[hostId] : null;
   return (
     <div className="stack">
       {s.phase === "answer" && <Answering s={s} me={me} act={act} now={now} />}
+      {s.phase === "approving" && !amHost && <Note big="Checking answers..." small={host ? `${host.name} is reading them.` : undefined} />}
+      {amHost && s.review.length > 0 && <ReviewList s={s} act={act} />}
+      {amHost && s.phase === "approving" && s.review.length === 0 && <Note big="All checked!" />}
       {s.phase === "answersIn" && <Note big="Answers are in!" />}
       {s.phase === "vote" && cur && <Voting s={s} m={cur} act={act} now={now} />}
       {s.phase === "reveal" && cur && <Revealed s={s} m={cur} />}
@@ -381,7 +393,7 @@ function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now
   if (s.players[me].audience) return <Note big="Answers are being written" small="You'll vote on them in a moment." />;
   if (!next) {
     const waiting = contestants(s).length - r.done.length;
-    return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${waiting === 1 ? "player" : "players"}.` : undefined} />;
+    return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${noun(s, waiting)}.` : undefined} />;
   }
   const submit = () => {
     if (!text.trim()) return;
@@ -400,6 +412,9 @@ function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
       <div className="char-count">{ANSWER_MAX - text.length}</div>
       <button className="btn go" type="submit" disabled={!text.trim()}>SEND</button>
+      <button className="btn help-btn" type="button" onClick={() => act({ type: "answer", matchupId: next.id, text: "", help: true })}>
+        HELP ME! <small>half points</small>
+      </button>
     </form>
   );
 }
@@ -437,6 +452,7 @@ function Revealed({ s, m }: { s: GameView; m: MatchupView }) {
       <div className="card stack center pop-soft">
         <div className="big-line">{res.sweep === m.mine ? "CLEAN SWEEP!" : won ? "You won it!" : pts === res.points[1 - m.mine] ? "A tie!" : "So close!"}</div>
         <div className="points">+{pts}</div>
+        {m.help?.[m.mine] && <div className="waiting">Help me! answers earn half.</div>}
       </div>
     );
   }
@@ -468,7 +484,7 @@ function FinalAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act
   if (s.players[me].audience) return <Note big="Final round!" small="Everyone's writing. You'll vote in a moment." />;
   if (f.mine) {
     const waiting = contestants(s).length - f.done.length;
-    return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${waiting === 1 ? "player" : "players"}.` : undefined} />;
+    return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${noun(s, waiting)}.` : undefined} />;
   }
   const ready = texts.every((t) => t.trim());
   const submit = () => { if (ready) act({ type: "finalAnswer", answers: texts }); };
@@ -484,6 +500,9 @@ function FinalAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act
         </label>
       ))}
       <button className="btn go" type="submit" disabled={!ready}>SEND</button>
+      <button className="btn help-btn" type="button" onClick={() => act({ type: "finalAnswer", answers: texts, help: true })}>
+        HELP ME! <small>{texts.some((t) => t.trim()) ? "fills the blanks, half points" : "half points"}</small>
+      </button>
     </form>
   );
 }
@@ -529,6 +548,36 @@ function FinalResult({ s }: { s: GameView }) {
     </div>
   );
 }
+
+/** The host's list of answers to check: swap any that aren't OK, then approve the rest. */
+function ReviewList({ s, act }: { s: GameView; act: Act }) {
+  const items = s.review;
+  return (
+    <div className="card stack review">
+      <div className="prompt-top">
+        <span className="pill">Check answers</span>
+        <span className="review-count">{items.length} waiting</span>
+      </div>
+      {items.map((it) => (
+        <div key={it.key} className="review-item">
+          <div className="review-prompt">{it.prompt}</div>
+          {it.lines.map((line, i) => (
+            <div key={i} className="review-line">
+              <span>{line}</span>
+              <button className="small-btn" onClick={() => act({ type: "replace", key: it.key, ...(it.lines.length > 1 ? { line: i } : {}) })}>Replace</button>
+            </div>
+          ))}
+          <div className="review-by">{s.players[it.author]?.name ?? ""}</div>
+        </div>
+      ))}
+      <button className="btn go" onClick={() => act({ type: "approve", keys: items.map((i) => i.key) })}>
+        {items.length === 1 ? "LOOKS GOOD" : `ALL ${items.length} LOOK GOOD`}
+      </button>
+    </div>
+  );
+}
+
+const noun = (s: GameView, n: number) => (s.settings.teamMode ? (n === 1 ? "team" : "teams") : n === 1 ? "player" : "players");
 
 /** The host's controls during the game: move on, or end it. */
 function HostBar({ s, act }: { s: GameView; act: Act }) {

@@ -67,7 +67,8 @@ const ids = (n: number) => Array.from({ length: n }, (_, i) => `player${String(i
 function startedGame(n: number, settings: Partial<GameState["settings"]> = {}): GameState {
   let s = createGame("TEST", 7);
   for (const id of ids(n)) s = join(s, id);
-  if (Object.keys(settings).length) s = act(s, { type: "settings", playerId: ids(n)[0], patch: settings });
+  // Most tests skip answer approval; the approval tests turn it on.
+  s = act(s, { type: "settings", playerId: ids(n)[0], patch: { approval: false, ...settings } });
   let i = 0;
   const deck = buildDeck(SEED_PROMPTS, n, "all", () => ((i = (i * 9301 + 49297) % 233280) / 233280));
   return act(s, { type: "start", playerId: ids(n)[0], deck });
@@ -257,3 +258,136 @@ describe("dealing prompts", () => {
     expect([...d.r1, ...d.r2, ...d.final].every((q) => q.tier === "all")).toBe(true);
   });
 });
+
+// ------------------------------------------------------------ family-safe features
+
+import { isBlocked } from "../shared/wordfilter";
+import { pendingReview } from "../shared/engine";
+import { HELP_ANSWERS } from "../shared/safety";
+
+describe("word filter", () => {
+  it.each(["what the f*ck", "SH1T", "f u c k", "you are a b!tch", "shiiiit", "kiss my ass"])("blocks %s", (t) => {
+    expect(isBlocked(t)).toBe(true);
+  });
+  it.each(["A class of grass-loving bass", "Hello there", "Scrabble cocktail party", "A butt-shaped balloon", "Fart jokes", "Shell shock", "Assume the position"])(
+    "allows %s", (t) => expect(isBlocked(t)).toBe(false));
+
+  it("refuses blocked answers and names before they reach anyone", () => {
+    let s = startedGame(3);
+    const m = s.round!.matchups[0];
+    expect(reduce(s, { type: "answer", playerId: m.authors[0], matchupId: m.id, text: "holy sh!t" }, clock).error).toMatch(/family-friendly/);
+    expect(reduce(s, { type: "join", playerId: "late12345", name: "Butthead D1ck" }, clock).error).toMatch(/family-friendly/);
+  });
+});
+
+describe("answer approval", () => {
+  it("holds answers for the host, then lets the round go on", () => {
+    let s = startedGame(4, { approval: true });
+    const host = ids(4)[0];
+    s = answerAll(s);
+    expect(s.phase).toBe("approving");
+    const items = pendingReview(s);
+    // The host's own answers don't need checking: 8 answers, 2 by the host.
+    expect(items).toHaveLength(6);
+    expect(items.every((i) => i.author !== host)).toBe(true);
+    // Only the host sees the list.
+    expect(viewFor(s, host).review).toHaveLength(6);
+    expect(viewFor(s, ids(4)[1]).review).toHaveLength(0);
+    expect(viewFor(s, "tv").pending).toBe(6);
+    expect(reduce(s, { type: "approve", playerId: ids(4)[1], keys: [items[0].key] }, clock).error).toBeTruthy();
+    // Replace one: it becomes a silly safe answer, already approved.
+    s = act(s, { type: "replace", playerId: host, key: items[0].key });
+    const [, mid, side] = items[0].key.match(/^m(\d+):(\d)$/)!;
+    const replaced = s.round!.matchups.find((m) => m.id === Number(mid))!.answers[Number(side)]!;
+    expect(HELP_ANSWERS).toContain(replaced.text);
+    expect(replaced.ok).toBe(true);
+    // Approve the rest the host has seen; then the matchups start.
+    s = act(s, { type: "approve", playerId: host, keys: items.slice(1).map((i) => i.key) });
+    expect(s.phase).toBe("answersIn");
+  });
+
+  it("only approves what the host actually saw", () => {
+    let s = startedGame(3, { approval: true });
+    const host = ids(3)[0];
+    const [m0, m1] = s.round!.matchups.filter((m) => !m.authors.includes(host) || m.authors.indexOf(host) >= 0);
+    const other = m0.authors.find((a) => a !== host)!;
+    s = act(s, { type: "answer", playerId: other, matchupId: m0.id, text: "first" });
+    const seen = pendingReview(s).map((i) => i.key);
+    const other2 = m1.authors.find((a) => a !== host && a !== other) ?? m1.authors.find((a) => a !== host)!;
+    if (!s.round!.matchups.find((m) => m.id === m1.id)!.answers[m1.authors.indexOf(other2)]) {
+      s = act(s, { type: "answer", playerId: other2, matchupId: m1.id, text: "second" });
+    }
+    s = act(s, { type: "approve", playerId: host, keys: seen });
+    expect(pendingReview(s).length).toBeGreaterThan(0);
+  });
+
+  it("checks final entries too, and can swap a single line", () => {
+    let s = startedGame(3, { approval: true });
+    const host = ids(3)[0];
+    for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
+      if (s.phase === "answer") s = answerAll(s);
+      if (s.phase === "approving") s = act(s, { type: "approve", playerId: host, keys: pendingReview(s).map((x) => x.key) });
+      else s = act(s, { type: "tick" }, 60_000);
+    }
+    for (const id of ids(3)) s = act(s, { type: "finalAnswer", playerId: id, answers: ["one", "two", "three"] });
+    expect(s.phase).toBe("approving");
+    const item = pendingReview(s)[0];
+    s = act(s, { type: "replace", playerId: host, key: item.key, line: 1 });
+    expect(s.final!.entries[item.author].answers[1]).not.toBe("two");
+    s = act(s, { type: "approve", playerId: host, keys: pendingReview(s).map((x) => x.key) });
+    expect(s.phase).toBe("finalVote");
+  });
+});
+
+describe("help me", () => {
+  it("fills in a pre-written answer worth half points", () => {
+    let s = startedGame(5);
+    const m = s.round!.matchups[0];
+    s = act(s, { type: "answer", playerId: m.authors[0], matchupId: m.id, text: "", help: true });
+    expect(HELP_ANSWERS).toContain(s.round!.matchups[0].answers[0]!.text);
+    s = answerAll2(s);
+    s = act(s, { type: "tick" }, 3000);
+    // Play until that matchup is decided; everyone votes for the helped side.
+    for (let i = 0; i < 20 && !s.round!.matchups[0].result; i++) {
+      const cur = currentMatchup(s)!;
+      if (s.phase === "vote" && cur.id === m.id) {
+        for (const id of Object.keys(s.players).filter((id) => !cur.authors.includes(id))) s = act(s, { type: "vote", playerId: id, side: 0 });
+      } else s = act(s, { type: "tick" }, 60_000);
+    }
+    expect(s.round!.matchups[0].result!.points).toEqual([625, 0]);
+    expect(viewFor(s, "tv").round!.matchups[0].help).toEqual([true, false]);
+  });
+
+  it("fills blank final lines and halves the final votes", () => {
+    let s = startedGame(3);
+    for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
+      if (s.phase === "answer") s = answerAll2(s);
+      s = act(s, { type: "tick" }, 60_000);
+    }
+    s = act(s, { type: "finalAnswer", playerId: ids(3)[0], answers: ["Rockets", "", ""], help: true });
+    const e = s.final!.entries[ids(3)[0]];
+    expect(e.answers[0]).toBe("Rockets");
+    expect(e.answers.every(Boolean)).toBe(true);
+    expect(e.help).toBe(true);
+  });
+});
+
+describe("audience", () => {
+  it("lets the host move someone to watch, and back", () => {
+    let s = createGame("TEST", 1);
+    for (const id of ids(4)) s = join(s, id);
+    s = act(s, { type: "setAudience", playerId: ids(4)[0], targetId: ids(4)[3], audience: true });
+    expect(contestants(s)).toHaveLength(3);
+    expect(reduce(s, { type: "setAudience", playerId: ids(4)[1], targetId: ids(4)[2], audience: true }, clock).error).toBeTruthy();
+    s = act(s, { type: "setAudience", playerId: ids(4)[0], targetId: ids(4)[3], audience: false });
+    expect(contestants(s)).toHaveLength(4);
+  });
+});
+
+/** Answers every prompt that's still blank. */
+function answerAll2(s: GameState): GameState {
+  for (const m of s.round!.matchups) m.authors.forEach((a, side) => {
+    if (!s.round!.matchups.find((x) => x.id === m.id)!.answers[side]) s = act(s, { type: "answer", playerId: a, matchupId: m.id, text: `${a} on ${m.id}` });
+  });
+  return s;
+}

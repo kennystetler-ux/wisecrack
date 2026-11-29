@@ -89,6 +89,10 @@ export interface Prompt {
 export interface Answer {
   text: string;
   at: number;
+  /** Filled in by "Help me!": worth half points. */
+  help?: boolean;
+  /** Cleared for the TV: approved by the host, or approval isn't needed. */
+  ok: boolean;
 }
 
 /** One prompt, two players, one vote. */
@@ -134,6 +138,8 @@ export type Phase =
   | "answer"
   /** A beat after answering ends, before the first matchup. */
   | "answersIn"
+  /** The host is checking answers before they go on the TV. */
+  | "approving"
   /** One matchup on the TV; everyone but its two authors votes. */
   | "vote"
   /** The votes, authors and points for that matchup. */
@@ -153,6 +159,9 @@ export type Phase =
 export interface FinalEntry {
   answers: string[];
   at: number;
+  /** Used "Help me!": votes are worth half. */
+  help?: boolean;
+  ok: boolean;
 }
 
 export interface FinalRound {
@@ -213,6 +222,8 @@ export interface MatchupView {
   /** Everyone allowed to vote on it. */
   voters: string[];
   result: MatchupResult | null;
+  /** Which sides used "Help me!", after the reveal. */
+  help: [boolean, boolean] | null;
 }
 
 export interface RoundView {
@@ -238,6 +249,17 @@ export interface FinalEntryView {
   votes: number | null;
   voters: string[] | null;
   points: number | null;
+  /** Used "Help me!", after the reveal. */
+  help: boolean | null;
+}
+
+/** An answer waiting for the host's OK. */
+export interface ReviewItem {
+  /** "m<matchup>:<side>" for a round answer, "f:<player>" for a final entry. */
+  key: string;
+  prompt: string;
+  lines: string[];
+  author: string;
 }
 
 export interface FinalView {
@@ -258,7 +280,14 @@ export interface FinalView {
   voters: string[];
 }
 
-export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final" | "seen"> & { round: RoundView | null; final: FinalView | null };
+export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final" | "seen"> & {
+  round: RoundView | null;
+  final: FinalView | null;
+  /** Answers waiting for the host's OK (only the host sees them). */
+  review: ReviewItem[];
+  /** How many answers are waiting, for everyone. */
+  pending: number;
+};
 
 export type Action =
   | { type: "join"; playerId: string; name: string }
@@ -268,9 +297,17 @@ export type Action =
   | { type: "kick"; playerId: string; targetId: string }
   /** The server adds the deck; phones send just the type. */
   | { type: "start"; playerId: string; deck?: Deck }
-  | { type: "answer"; playerId: string; matchupId: number; text: string }
+  /** `help`: fill in a pre-written answer instead (half points). */
+  | { type: "answer"; playerId: string; matchupId: number; text: string; help?: boolean }
   | { type: "vote"; playerId: string; side: 0 | 1 }
-  | { type: "finalAnswer"; playerId: string; answers: string[] }
+  /** `help`: fill the blank lines with pre-written answers (half points). */
+  | { type: "finalAnswer"; playerId: string; answers: string[]; help?: boolean }
+  /** Host: these answers are fine. */
+  | { type: "approve"; playerId: string; keys: string[] }
+  /** Host: swap an answer (or one line of a final entry) for a silly safe one. */
+  | { type: "replace"; playerId: string; key: string; line?: number }
+  /** Host, in the lobby: move someone between playing and watching. */
+  | { type: "setAudience"; playerId: string; targetId: string; audience: boolean }
   | { type: "finalVote"; playerId: string; keys: number[] }
   /** Host: move on now (end a reveal or the scoreboard early). */
   | { type: "next"; playerId: string }

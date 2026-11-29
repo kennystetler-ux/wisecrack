@@ -39,6 +39,17 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   answer-and-vote party format, but never its name, logo, characters or art; a 100%
   sweep is "CLEAN SWEEP!".
 
+## Family-safe features
+
+- `shared/wordfilter.ts`: blocked words for answers and names (edit the lists there;
+  silly bathroom words are allowed on purpose). Refused before anything is stored.
+- Answer approval (host setting, on by default): answers carry `ok`; the host's own and
+  "Help me!" answers start approved. When answering ends, the `approving` phase waits
+  until the host has approved or replaced everything the TV will show. `approve` takes the
+  keys the host actually saw, so answers arriving mid-tap aren't approved unseen.
+- "Help me!" (`shared/safety.ts`) fills in a pre-written answer worth half points.
+- Host can move people between playing and watching in the lobby (`setAudience`).
+
 ## Realtime and cost rules (free plan)
 
 Read `REALTIME-GUIDE.md` before touching `worker/index.ts` or `web/src/common/net.ts`.

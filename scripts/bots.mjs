@@ -119,8 +119,9 @@ for (const b of bots) {
     const f = s.final;
     if (s.phase === "finalAnswer" && f && !f.mine && !s.players[b.you]?.audience && !busy.has("fa")) {
       busy.add("fa");
-      const three = [pick(SHORT), pick(SHORT), pick(SHORT)];
-      setTimeout(() => b.act({ type: "finalAnswer", answers: three }), rand(4000, 15000));
+      const help = Math.random() < 0.15;
+      const three = help ? [pick(SHORT), "", ""] : [pick(SHORT), pick(SHORT), pick(SHORT)];
+      setTimeout(() => b.act({ type: "finalAnswer", answers: three, help }), rand(4000, 15000));
     }
     if (s.phase === "finalVote" && f && f.myVoteCount > 0 && !f.myVotes && !busy.has("fv")) {
       busy.add("fv");
@@ -128,6 +129,19 @@ for (const b of bots) {
       setTimeout(() => b.act({ type: "finalVote", keys }), rand(3000, 10000));
     }
     if (s.phase === "lobby") busy.clear();
+    // The host bot (auto mode) checks answers: replaces about one in ten, approves the rest.
+    if (s.review?.length) {
+      const keys = s.review.map((i) => i.key);
+      const tag = `r:${keys.join(",")}`;
+      if (!busy.has(tag)) {
+        busy.add(tag);
+        setTimeout(() => {
+          const odd = keys.find(() => Math.random() < 0.1);
+          if (odd) b.act({ type: "replace", key: odd });
+          b.act({ type: "approve", keys: keys.filter((k) => k !== odd) });
+        }, rand(1500, 3500));
+      }
+    }
     const r = s.round;
     if (!r) return;
     if (s.phase === "answer") {
@@ -136,7 +150,9 @@ for (const b of bots) {
         if (q.answer !== null || busy.has(key)) continue;
         busy.add(key);
         const nth = r.mine.indexOf(q);
-        setTimeout(() => b.act({ type: "answer", matchupId: q.id, text: pick(ANSWERS) }), rand(3000, 12000) + nth * 4000);
+        // Now and then a bot freezes up and asks for help.
+        const help = Math.random() < 0.15;
+        setTimeout(() => b.act({ type: "answer", matchupId: q.id, text: help ? "" : pick(ANSWERS), help }), rand(3000, 12000) + nth * 4000);
       }
     }
     if (s.phase === "vote") {

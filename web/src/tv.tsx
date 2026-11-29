@@ -191,6 +191,7 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
       {(s.phase === "finalVote" || s.phase === "finalReveal") && f && <FinalBoard s={s} now={now} />}
       {s.phase === "gameOver" && <Winner s={s} />}
       {s.phase === "answersIn" && <Banner text="Answers are in!" />}
+      {s.phase === "approving" && <Banner text="Checking answers..." small={s.pending > 0 ? `${s.pending} to go` : undefined} />}
       {(s.phase === "vote" || s.phase === "reveal") && cur && <Face s={s} m={cur} now={now} key={cur.id} />}
       {s.phase === "scores" && <Scores s={s} />}
     </>
@@ -273,7 +274,7 @@ function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number })
               {revealed && res && (
                 <div className="reveal-under">
                   {author && <Sticker name={author.name} color={author.color} className="author" />}
-                  <div className="gain">+{res.points[side]}</div>
+                  <div className="gain">+{res.points[side]}{m.help?.[side] && <span className="help-tag">HELP ME! ½</span>}</div>
                   <div className="vote-chips">
                     {(m.votes?.[side] ?? []).map((id) => s.players[id] && <span key={id} className="chip" style={{ background: s.players[id].color }}>{s.players[id].name}</span>)}
                   </div>
@@ -330,7 +331,7 @@ function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
               {revealed && (
                 <div className="final-foot">
                   {author && <Sticker name={author.name} color={author.color} />}
-                  <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}</span>
+                  <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}{e.help && " · ½"}</span>
                 </div>
               )}
             </div>

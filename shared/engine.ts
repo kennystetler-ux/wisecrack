@@ -3,9 +3,13 @@ import {
   ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, FINAL_ANSWER_MAX, FINAL_ANSWERS, FINAL_REVEAL_MS, FINAL_VOTE_POINTS,
   FINAL_VOTES, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX, PLAYER_COLORS, REVEAL_MS, SCORES_MS, SETTING_LIMITS,
   SWEEP_BONUS, SWEEP_REVEAL_MS,
-  type Action, type FinalView, type GameState, type GameView, type Matchup, type MatchupView, type Player, type RoundView,
-  type Settings,
+  type Action, type FinalView, type GameState, type GameView, type Matchup, type MatchupView, type Player, type ReviewItem,
+  type RoundView, type Settings,
 } from "./types";
+import { isBlocked } from "./wordfilter";
+import { HELP_ANSWERS, HELP_SHORT } from "./safety";
+
+const FAMILY_FRIENDLY = "Let's keep it family-friendly. Try different words.";
 
 export function createGame(code: string, seed: number): GameState {
   return {
@@ -115,11 +119,65 @@ function endAnswers(s: GameState, now: number) {
   const playable = shuffle(s, r.matchups.filter((m) => m.answers[0] || m.answers[1]));
   const shown = contestants(s).length > BIG_GAME ? playable.slice(0, s.settings.maxMatchups) : playable;
   for (const m of shown) m.onTv = true;
+  // Answers that won't be on the TV don't need checking.
+  for (const m of r.matchups) if (!m.onTv) for (const a of m.answers) if (a) a.ok = true;
   r.order = shown.map((m) => m.id);
   r.current = 0;
   if (r.order.length === 0) return finishRound(s, now);
+  checkThenGo(s, now);
+}
+
+// ------------------------------------------------------------ answer approval
+
+/** Answers that still need the host's OK before the TV can show them. */
+export function pendingReview(s: GameState): ReviewItem[] {
+  if (s.final && (s.phase === "finalAnswer" || s.phase === "approving")) {
+    const f = s.final;
+    return Object.entries(f.entries).filter(([, e]) => !e.ok)
+      .sort((a, b) => a[1].at - b[1].at)
+      .map(([id, e]) => ({ key: `f:${id}`, prompt: f.prompt, lines: e.answers, author: id }));
+  }
+  const r = s.round;
+  if (!r || (s.phase !== "answer" && s.phase !== "approving")) return [];
+  const items: (ReviewItem & { at: number })[] = [];
+  for (const m of r.matchups) {
+    m.answers.forEach((a, side) => {
+      if (a && !a.ok) items.push({ key: `m${m.id}:${side}`, prompt: m.prompt, lines: [a.text], author: m.authors[side], at: a.at });
+    });
+  }
+  return items.sort((a, b) => a.at - b.at).map(({ at: _at, ...item }) => item);
+}
+
+function setOk(s: GameState, key: string) {
+  const mm = key.match(/^m(\d+):([01])$/);
+  if (mm) {
+    const a = s.round?.matchups.find((x) => x.id === Number(mm[1]))?.answers[Number(mm[2])];
+    if (a) a.ok = true;
+    return;
+  }
+  const e = s.final?.entries[key.replace(/^f:/, "")];
+  if (e) e.ok = true;
+}
+
+/** Answering is done: wait for the host to check what's left, then carry on. */
+function checkThenGo(s: GameState, now: number) {
+  if (pendingReview(s).length > 0) {
+    s.phase = "approving";
+    setClock(s, now, null);
+    return;
+  }
+  if (s.final) return startFinalVote(s, now);
   s.phase = "answersIn";
   setClock(s, now, ANSWERS_IN_MS);
+}
+
+/** Whether a new answer by `author` goes straight to the TV. */
+const preApproved = (s: GameState, author: string) => !s.settings.approval || author === s.hostId;
+
+function pick<T>(s: GameState, list: T[], not: T[] = []): T {
+  const fresh = list.filter((x) => !not.includes(x));
+  const from = fresh.length ? fresh : list;
+  return from[Math.floor(random(s) * from.length)];
 }
 
 /** Puts the next matchup up for a vote, or straight to its result if only one side answered. */
@@ -154,6 +212,8 @@ function decide(s: GameState, m: Matchup, now: number) {
       }
     }
   }
+  // "Help me!" answers earn half.
+  for (const side of [0, 1] as const) if (m.answers[side]?.help) points[side] = Math.round(points[side] / 2);
   m.result = { points, sweep, forfeit };
   award(s, m.authors[0], points[0]);
   award(s, m.authors[1], points[1]);
@@ -222,7 +282,7 @@ function decideFinal(s: GameState, now: number) {
   for (const id of f.order) result[id] = { votes: 0, points: 0 };
   for (const picks of Object.values(f.votes)) for (const id of picks) if (result[id]) result[id].votes++;
   for (const [id, r] of Object.entries(result)) {
-    r.points = r.votes * FINAL_VOTE_POINTS;
+    r.points = r.votes * FINAL_VOTE_POINTS * (f.entries[id].help ? 0.5 : 1);
     if (s.players[id]) s.players[id].score += r.points;
   }
   f.result = result;
@@ -250,7 +310,7 @@ function advance(s: GameState, now: number) {
     case "scores":
       return s.round!.n === 1 ? startRound(s, 2, now) : startFinal(s, now);
     case "finalAnswer":
-      return startFinalVote(s, now);
+      return checkThenGo(s, now);
     case "finalVote":
       return decideFinal(s, now);
     case "finalReveal":
@@ -269,7 +329,9 @@ function settle(s: GameState, now: number) {
     const here = votersFor(s, m).filter((id) => s.players[id].connected);
     if (here.length > 0 && here.every((id) => m.votes[id] !== undefined)) decide(s, m, now);
   } else if (s.phase === "finalAnswer" && contestants(s).every((p) => s.final!.entries[p.id])) {
-    startFinalVote(s, now);
+    checkThenGo(s, now);
+  } else if (s.phase === "approving" && pendingReview(s).length === 0) {
+    checkThenGo(s, now);
   } else if (s.phase === "finalVote") {
     const here = finalVoters(s).filter((id) => s.players[id].connected);
     if (here.length > 0 && here.every((id) => s.final!.votes[id])) decideFinal(s, now);
@@ -293,7 +355,14 @@ function backToLobby(s: GameState) {
 
 export function viewFor(s: GameState, viewer: string): GameView {
   const { seed: _seed, rng: _rng, deck: _deck, seen: _seen, round, final, ...rest } = s;
-  return { ...rest, round: round ? roundView(s, viewer) : null, final: final ? finalView(s, viewer) : null };
+  const review = pendingReview(s);
+  return {
+    ...rest,
+    round: round ? roundView(s, viewer) : null,
+    final: final ? finalView(s, viewer) : null,
+    review: isHost(s, viewer) ? review : [],
+    pending: review.length,
+  };
 }
 
 function finalView(s: GameState, viewer: string): FinalView {
@@ -313,6 +382,7 @@ function finalView(s: GameState, viewer: string): FinalView {
       votes: decided ? f.result![id].votes : null,
       voters: decided ? Object.keys(f.votes).filter((v) => f.votes[v].includes(id)) : null,
       points: decided ? f.result![id].points : null,
+      help: decided ? !!f.entries[id].help : null,
     })),
     myVoteCount: finalVoteCount(s, viewer),
     myVotes: myPicks ? myPicks.map((id) => f.order.indexOf(id)) : null,
@@ -344,6 +414,7 @@ function roundView(s: GameState, viewer: string): RoundView {
       myVote: myVote === 0 || myVote === 1 ? myVote : null,
       voters: isCur ? votersFor(s, m) : [],
       result: m.result,
+      help: m.result ? [!!m.answers[0]?.help, !!m.answers[1]?.help] : null,
     };
   });
   return {
@@ -381,6 +452,7 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
     case "join": {
       const name = cleanName(action.name);
       if (!name) return fail("Type a name.");
+      if (isBlocked(name)) return fail("Let's keep names family-friendly. Try another.");
       const me = s.players[action.playerId];
       const clash = findByName(s, name);
       if (clash && clash.id !== action.playerId) return fail(`Someone is already called ${clash.name}. Try another name.`);
@@ -458,9 +530,15 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const side = m ? m.authors.indexOf(action.playerId) : -1;
       if (!m || side < 0) return fail("That isn't your prompt.");
       if (m.answers[side]) return fail("You already answered that one.");
+      if (action.help) {
+        const other = m.answers[1 - side]?.text;
+        m.answers[side] = { text: pick(s, HELP_ANSWERS, other ? [other] : []), at: now, help: true, ok: true };
+        return done();
+      }
       const text = cleanAnswer(String(action.text ?? ""));
       if (!text) return fail("Type an answer first.");
-      m.answers[side] = { text, at: now };
+      if (isBlocked(text)) return fail(FAMILY_FRIENDLY);
+      m.answers[side] = { text, at: now, ok: preApproved(s, action.playerId) };
       return done();
     }
 
@@ -479,9 +557,69 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const me = s.players[action.playerId];
       if (!me || me.audience) return fail("You're in the audience this game.");
       if (s.final.entries[action.playerId]) return fail("You already answered.");
-      const answers = (Array.isArray(action.answers) ? action.answers : []).slice(0, FINAL_ANSWERS).map((a) => cleanAnswer(String(a ?? ""), FINAL_ANSWER_MAX));
-      if (answers.length < FINAL_ANSWERS || answers.some((a) => !a)) return fail(`Fill in all ${FINAL_ANSWERS} answers.`);
-      s.final.entries[action.playerId] = { answers, at: now };
+      const given = Array.isArray(action.answers) ? action.answers : [];
+      const answers = Array.from({ length: FINAL_ANSWERS }, (_, i) => cleanAnswer(String(given[i] ?? ""), FINAL_ANSWER_MAX));
+      if (answers.some((a) => a && isBlocked(a))) return fail(FAMILY_FRIENDLY);
+      const typed = answers.filter(Boolean);
+      if (action.help) {
+        // Fill the blanks; the whole entry earns half.
+        for (let i = 0; i < answers.length; i++) if (!answers[i]) answers[i] = pick(s, HELP_SHORT, answers);
+      } else if (typed.length < FINAL_ANSWERS) {
+        return fail(`Fill in all ${FINAL_ANSWERS} answers.`);
+      }
+      // Pre-written lines need no checking; anything typed does.
+      const ok = preApproved(s, action.playerId) || (action.help === true && typed.length === 0);
+      s.final.entries[action.playerId] = { answers, at: now, help: action.help === true || undefined, ok };
+      return done();
+    }
+
+    case "approve": {
+      if (!isHost(s, action.playerId)) return fail("Only the host checks answers.");
+      const keys = new Set(Array.isArray(action.keys) ? action.keys : []);
+      let changed = false;
+      for (const item of pendingReview(s)) {
+        if (!keys.has(item.key)) continue;
+        setOk(s, item.key);
+        changed = true;
+      }
+      if (!changed) return { state: prev };
+      return done();
+    }
+
+    case "replace": {
+      if (!isHost(s, action.playerId)) return fail("Only the host checks answers.");
+      const key = String(action.key ?? "");
+      const mm = key.match(/^m(\d+):([01])$/);
+      if (mm && s.round) {
+        const m = s.round.matchups.find((x) => x.id === Number(mm[1]));
+        const side = Number(mm[2]) as 0 | 1;
+        const a = m?.answers[side];
+        if (!m || !a || a.ok) return fail("That answer was already checked.");
+        const other = m.answers[1 - side]?.text;
+        m.answers[side] = { text: pick(s, HELP_ANSWERS, other ? [other, a.text] : [a.text]), at: a.at, ok: true };
+        return done();
+      }
+      const fm = key.match(/^f:(.+)$/);
+      const e = fm && s.final ? s.final.entries[fm[1]] : undefined;
+      if (!e || e.ok) return fail("That answer was already checked.");
+      const line = action.line;
+      if (typeof line === "number" && line >= 0 && line < e.answers.length) {
+        // One line swapped; the host still approves the entry.
+        e.answers[line] = pick(s, HELP_SHORT, e.answers);
+      } else {
+        for (let i = 0; i < e.answers.length; i++) e.answers[i] = pick(s, HELP_SHORT, e.answers);
+        e.ok = true;
+      }
+      return done();
+    }
+
+    case "setAudience": {
+      if (!isHost(s, action.playerId)) return fail("Only the host can do that.");
+      if (s.phase !== "lobby") return fail("You can only move people in the lobby.");
+      const p = s.players[action.targetId];
+      if (!p) return { state: prev };
+      if (p.audience === !!action.audience) return { state: prev };
+      p.audience = !!action.audience;
       return done();
     }
 
