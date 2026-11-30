@@ -4,7 +4,7 @@ import { contestants, createGame, findByName, isStage, nextDeadline, reduce, vie
 import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
-import { STAGE_PROMPTS, type Action, type GameState } from "../shared/types";
+import { DEFAULT_SETTINGS, STAGE_PROMPTS, type Action, type GameState, type Prompt } from "../shared/types";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -66,6 +66,11 @@ export class Room extends DurableObject<Env> {
       const saved = await ctx.storage.get<Saved>("room");
       if (saved) {
         this.game = saved.game;
+        // Rooms saved before a setting existed get its default.
+        this.game.settings = { ...DEFAULT_SETTINGS, ...this.game.settings };
+        // Rooms saved mid-game with the old two-round deck.
+        const old = this.game.deck as unknown as { r1?: Prompt[]; r2?: Prompt[]; rounds?: Prompt[][] } | null;
+        if (old && !old.rounds) old.rounds = [old.r1 ?? [], old.r2 ?? []];
         this.lastActivity = saved.lastActivity;
       }
       this.tokens = (await ctx.storage.get<Record<string, string>>("tokens")) ?? {};
@@ -250,9 +255,9 @@ export class Room extends DurableObject<Env> {
       // An empty deck makes the start fail with a message instead of a broken game.
       console.error("Couldn't read the prompt bank.", e);
     }
-    // Living room: one prompt per player per round. Stage show: a fixed few per round.
-    const perRound = isStage(g) ? STAGE_PROMPTS : contestants(g).length;
-    return buildDeck(pool, perRound, g.settings.tier, Math.random, new Set(g.seen ?? []));
+    // Living room: one prompt per player per lap of the ring. Stage show: a fixed few per lap.
+    const perRound = (isStage(g) ? STAGE_PROMPTS : contestants(g).length) * g.settings.laps;
+    return buildDeck(pool, perRound, g.settings.rounds, g.settings.tier, Math.random, new Set(g.seen ?? []));
   }
 
   private async apply(action: Action, ws?: WebSocket, reschedule = true) {

@@ -1,8 +1,8 @@
 // The game rules: a pure reducer from (state, action, time) to the next state.
 import {
-  ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, FINAL_ANSWER_MAX, FINAL_ANSWERS, FINAL_REVEAL_MS, FINAL_VOTE_POINTS,
+  ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, FINAL_ANSWER_MAX, FINAL_ANSWERS, FINAL_REVEAL_MS,
   FINAL_VOTES, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX, PLAYER_COLORS, REVEAL_MS, SCORES_MS, SETTING_LIMITS,
-  STAGE_FINAL_POINTS, STAGE_MAX, STAGE_MAX_PEOPLE, STAGE_MIN, STAGE_PROMPTS, STAGE_SWEEP_SHARE, SWEEP_BONUS, SWEEP_REVEAL_MS,
+  STAGE_MAX, STAGE_MAX_PEOPLE, STAGE_MIN, STAGE_PROMPTS, STAGE_SWEEP_SHARE, SWEEP_BONUS, SWEEP_REVEAL_MS,
   type StagePrompt, type StageView,
   type Action, type FinalView, type GameState, type GameView, type Matchup, type MatchupView, type Player, type ReviewItem,
   type RoundView, type Settings,
@@ -100,6 +100,19 @@ function namesFor(s: GameState, answering: string[]): string[] {
   return [...others, ...them].map((p) => p.name);
 }
 
+/** The prompts dealt for round n (1-based). */
+const roundPrompts = (s: GameState, n: number) => s.deck?.rounds[n - 1] ?? [];
+
+/**
+ * Points climb every round: round n is worth n times round 1, and the final is worth one
+ * step more than the last round. A living-room final pays per vote, sized so its total
+ * (everyone spreads FINAL_VOTES votes) matches that step; a stage final splits a fixed prize.
+ */
+export const finalMult = (st: Settings) => st.rounds + 1;
+export const finalVotePoints = (st: Settings) =>
+  Math.round((MATCHUP_POINTS * finalMult(st) * st.laps) / FINAL_VOTES / 50) * 50;
+export const stageFinalPoints = (st: Settings) => MATCHUP_POINTS * STAGE_PROMPTS * st.laps * finalMult(st);
+
 const setClock = (s: GameState, now: number, ms: number | null) => {
   s.deadline = ms === null ? null : now + ms;
   s.clockMs = ms;
@@ -108,31 +121,36 @@ const setClock = (s: GameState, now: number, ms: number | null) => {
 /**
  * Deals a round. Prompts go round a ring of the contestants: prompt i to players i and
  * i+1 (wrapping), so everyone answers two prompts and is in two matchups, for any count.
+ * A longer game deals the ring again (`laps` times), reshuffled so opponents change.
  */
 function startRound(s: GameState, n: number, now: number) {
-  const people = shuffle(s, contestants(s).map((p) => p.id));
-  const prompts = (n === 2 ? s.deck?.r2 : s.deck?.r1) ?? [];
-  const k = people.length;
-  const matchups: Matchup[] = people.map((_, i) => ({
-    id: i,
-    promptId: prompts[i % prompts.length].id,
-    prompt: fillPrompt(prompts[i % prompts.length].text, namesFor(s, [people[i], people[(i + 1) % k]])),
-    authors: [people[i], people[(i + 1) % k]],
-    answers: [null, null],
-    onTv: false,
-    votes: {},
-    result: null,
-  }));
-  s.round = { n, mult: n === 2 ? 2 : 1, matchups, order: [], current: 0, gained: {} };
+  const prompts = roundPrompts(s, n);
+  const laps = s.settings.laps;
+  const matchups: Matchup[] = [];
+  for (let lap = 0; lap < laps; lap++) {
+    const people = shuffle(s, contestants(s).map((p) => p.id));
+    const k = people.length;
+    for (let i = 0; i < k; i++) {
+      const id = matchups.length;
+      const q = prompts[id % prompts.length];
+      const authors: [string, string] = [people[i], people[(i + 1) % k]];
+      matchups.push({
+        id, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, authors)),
+        authors, answers: [null, null], onTv: false, votes: {}, result: null,
+      });
+    }
+  }
+  s.round = { n, mult: n, matchups, order: [], current: 0, gained: {} };
   s.phase = "answer";
-  setClock(s, now, s.settings.answerSecs * 1000);
+  // The answer time covers two prompts; more prompts get more time.
+  setClock(s, now, s.settings.answerSecs * 1000 * laps);
 }
 
 /** Answering is over: choose what the TV shows, in a random order. */
 function endAnswers(s: GameState, now: number) {
   const r = s.round!;
   const playable = shuffle(s, r.matchups.filter((m) => m.answers[0] || m.answers[1]));
-  const shown = contestants(s).length > BIG_GAME ? playable.slice(0, s.settings.maxMatchups) : playable;
+  const shown = contestants(s).length > BIG_GAME ? playable.slice(0, s.settings.maxMatchups * s.settings.laps) : playable;
   for (const m of shown) m.onTv = true;
   // Answers that won't be on the TV don't need checking.
   for (const m of r.matchups) if (!m.onTv) for (const a of m.answers) if (a) a.ok = true;
@@ -330,7 +348,7 @@ function decideFinal(s: GameState, now: number) {
   for (const o of f.options) {
     const r = options[o.id];
     // Stage shows split a fixed prize by vote share (a big crowd would swamp per-vote points).
-    const base = isStage(s) ? (total ? (r.votes / total) * STAGE_FINAL_POINTS : 0) : r.votes * FINAL_VOTE_POINTS;
+    const base = isStage(s) ? (total ? (r.votes / total) * stageFinalPoints(s.settings) : 0) : r.votes * finalVotePoints(s.settings);
     r.points = Math.round(base * (o.help ? 0.5 : 1));
     players[o.owner].votes += r.votes;
     players[o.owner].points += r.points;
@@ -366,8 +384,8 @@ function advance(s: GameState, now: number) {
       s.round!.current++;
       return startMatchup(s, now);
     case "scores":
-      if (s.stage) return s.stage.n === 1 ? startStageRound(s, 2, now) : startFinal(s, now);
-      return s.round!.n === 1 ? startRound(s, 2, now) : startFinal(s, now);
+      if (s.stage) return s.stage.n < s.settings.rounds ? startStageRound(s, s.stage.n + 1, now) : startFinal(s, now);
+      return s.round!.n < s.settings.rounds ? startRound(s, s.round!.n + 1, now) : startFinal(s, now);
     case "finalAnswer":
       return checkThenGo(s, now);
     case "finalVote":
@@ -424,12 +442,12 @@ function backToLobby(s: GameState) {
 export const stageVoters = (s: Pick<GameState, "players">): string[] =>
   Object.values(s.players).filter((p) => p.audience).map((p) => p.id);
 
-/** Deals a stage round: every contestant answers the same STAGE_PROMPTS prompts. */
+/** Deals a stage round: every contestant answers the same STAGE_PROMPTS (x laps) prompts. */
 function startStageRound(s: GameState, n: number, now: number) {
-  const prompts = ((n === 2 ? s.deck?.r2 : s.deck?.r1) ?? []).slice(0, STAGE_PROMPTS);
+  const prompts = roundPrompts(s, n).slice(0, STAGE_PROMPTS * s.settings.laps);
   s.stage = {
     n,
-    mult: n === 2 ? 2 : 1,
+    mult: n,
     prompts: prompts.map((q, i): StagePrompt => ({
       id: i, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), answers: {}, order: [], votes: {}, result: null,
     })),
@@ -438,7 +456,7 @@ function startStageRound(s: GameState, n: number, now: number) {
   };
   s.phase = "stageAnswer";
   // Three prompts take a little longer than a living-room round's two.
-  setClock(s, now, s.settings.answerSecs * 1500);
+  setClock(s, now, s.settings.answerSecs * 1500 * s.settings.laps);
 }
 
 /** Puts the next prompt up for the audience, or ends the round. */
@@ -710,6 +728,8 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (typeof p.answerSecs === "number") next.answerSecs = clamp(p.answerSecs, SETTING_LIMITS.answerSecs);
       if (typeof p.voteSecs === "number") next.voteSecs = clamp(p.voteSecs, SETTING_LIMITS.voteSecs);
       if (typeof p.maxMatchups === "number") next.maxMatchups = clamp(p.maxMatchups, SETTING_LIMITS.maxMatchups);
+      if (typeof p.rounds === "number") next.rounds = clamp(p.rounds, SETTING_LIMITS.rounds);
+      if (typeof p.laps === "number") next.laps = clamp(p.laps, SETTING_LIMITS.laps);
       if (p.tier === "all" || p.tier === "10+") next.tier = p.tier;
       if (typeof p.approval === "boolean") next.approval = p.approval;
       if (typeof p.teamMode === "boolean") next.teamMode = p.teamMode;
@@ -742,9 +762,9 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const onStage = contestants(s).length;
       if (isStage(s) && (onStage < STAGE_MIN || onStage > STAGE_MAX)) return fail(`Pick ${STAGE_MIN} to ${STAGE_MAX} people to play.`);
       if (!isStage(s) && onStage < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
-      if (!action.deck || action.deck.r1.length === 0) return fail("The prompt bank is empty. Add prompts at /admin.");
+      if (!action.deck || !action.deck.rounds[0]?.length) return fail("The prompt bank is empty. Add prompts at /admin.");
       s.deck = action.deck;
-      const ids = [...action.deck.r1, ...action.deck.r2, ...action.deck.final].map((q) => q.id);
+      const ids = [...action.deck.rounds.flat(), ...action.deck.final].map((q) => q.id);
       s.seen = Array.from(new Set([...(s.seen ?? []), ...ids])).slice(-600);
       for (const p of Object.values(s.players)) p.score = 0;
       if (isStage(s)) startStageRound(s, 1, now);

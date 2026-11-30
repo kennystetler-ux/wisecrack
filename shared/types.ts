@@ -36,6 +36,10 @@ export interface Settings {
   teamMode: boolean;
   /** With more than BIG_GAME players, only this many matchups per round are voted on the TV. */
   maxMatchups: number;
+  /** Rounds before the final (each worth more than the last). */
+  rounds: number;
+  /** Game length: living room, each player answers 2 x this per round; stage, STAGE_PROMPTS x this per round. */
+  laps: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -46,12 +50,16 @@ export const DEFAULT_SETTINGS: Settings = {
   approval: true,
   teamMode: false,
   maxMatchups: 8,
+  rounds: 2,
+  laps: 1,
 };
 
 export const SETTING_LIMITS = {
   answerSecs: [30, 180],
   voteSecs: [10, 45],
   maxMatchups: [3, 15],
+  rounds: [1, 3],
+  laps: [1, 3],
 } as const;
 
 /** Above this many players, rounds show only `maxMatchups` matchups on the TV. */
@@ -68,8 +76,6 @@ export const STAGE_MAX = 4;
 export const STAGE_PROMPTS = 3;
 /** A stage answer with this share of the votes (and at least 2 votes) gets the sweep bonus. */
 export const STAGE_SWEEP_SHARE = 0.9;
-/** The stage final is worth this much (split by vote share). */
-export const STAGE_FINAL_POINTS = 3000;
 export const NAME_MAX = 14;
 export const ANSWER_MAX = 60;
 
@@ -89,8 +95,6 @@ export const FINAL_ANSWER_MAX = 30;
 export const FINAL_ANSWERS = 3;
 /** Votes each person spreads in the final. */
 export const FINAL_VOTES = 3;
-/** Points per final-round vote. */
-export const FINAL_VOTE_POINTS = 300;
 export const FINAL_REVEAL_MS = 12000;
 
 /** Bright, distinct colors that read with dark text on top. Assigned in join order. */
@@ -141,7 +145,7 @@ export interface MatchupResult {
 
 export interface Round {
   n: number;
-  /** Points multiplier: 1 in round 1, 2 in round 2. */
+  /** Points multiplier: the round number (round 1 x1, round 2 x2, round 3 x3). */
   mult: number;
   matchups: Matchup[];
   /** Matchup ids in the order the TV shows them. Set when answering ends. */

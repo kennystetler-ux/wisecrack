@@ -3,20 +3,19 @@ import type { Prompt, Tier } from "./types";
 
 /** The prompts one game uses, picked when it starts. */
 export interface Deck {
-  r1: Prompt[];
-  r2: Prompt[];
+  /** Prompts for each round before the final, in order. */
+  rounds: Prompt[][];
   final: Prompt[];
 }
 
 /**
- * Picks prompts for a game of `players` contestants: one per player for each of rounds 1
- * and 2, from one shuffled pool (a prompt's round doesn't matter), and one for the final.
+ * Picks prompts for a game: `perRound` for each of `rounds` rounds, from one shuffled pool (a prompt's round doesn't matter), and one for the final.
  * The final uses prompts marked "final" or that ask for three things; with none, it uses a
  * regular prompt (everyone writes three answers to it). Prompts in `avoid` (already played in this room) are used
  * only when nothing fresh is left; a bank that's truly too small repeats rather than stall.
  * `random` returns [0, 1).
  */
-export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: () => number, avoid: Set<string> = new Set()): Deck {
+export function buildDeck(pool: Prompt[], perRound: number, rounds: number, tier: Tier, random: () => number, avoid: Set<string> = new Set()): Deck {
   const allowed = pool.filter((q) => tier === "10+" || q.tier === "all");
   const shuffle = <T,>(a: T[]) => {
     const out = a.slice();
@@ -46,9 +45,8 @@ export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: (
   const isFinal = (q: Prompt) => q.round === "final" || asksForThree(q.text);
   const heads = allowed.filter((q) => !isFinal(q));
   const finals = allowed.filter(isFinal);
-  const r1 = take(players, heads);
-  const r2 = take(players, heads);
-  return { r1, r2, final: finals.length ? take(1, finals) : take(1, heads) };
+  const dealt = Array.from({ length: rounds }, () => take(perRound, heads));
+  return { rounds: dealt, final: finals.length ? take(1, finals) : take(1, heads) };
 }
 
 /**

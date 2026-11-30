@@ -6,9 +6,12 @@ import "./common/style.css";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { sfx, unlockAudio } from "./common/sound";
 import { Confetti, Logo, PromptText, Sticker, TimerRing, ranked } from "./common/ui";
-import { actingHost, audience, contestants } from "../../shared/engine";
+import { actingHost, audience, contestants, finalVotePoints, isStage, stageFinalPoints } from "../../shared/engine";
 import { isRoomCode } from "../../shared/protocol";
 import { MIN_PLAYERS, type GameView, type MatchupView, type Player } from "../../shared/types";
+
+/** "Double points! " in round 2, "Triple points! " in round 3. */
+const timesPoints = (n: number) => (n === 2 ? "Double points! " : n === 3 ? "Triple points! " : "");
 
 const TV_ROOM = "wisecrack:tvRoom";
 
@@ -190,14 +193,17 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
         <div className="room-chip">{location.host}<b>{code}</b></div>
       </div>
       {s.phase === "answer" && r && (
-        <Writing s={s} now={now} title={`ROUND ${r.n}`} sub={r.n === 2 ? "Double points! Answer on your phone." : "Answer on your phone!"} done={r.done} />
+        <Writing s={s} now={now} title={`ROUND ${r.n}`} sub={`${timesPoints(r.n)}Answer on your phone!`} done={r.done} />
       )}
       {s.phase === "stageAnswer" && st && (
-        <Writing s={s} now={now} title={`ROUND ${st.n}`} sub={st.n === 2 ? "Double points! The players are writing..." : "The players are writing..."} done={st.done} />
+        <Writing s={s} now={now} title={`ROUND ${st.n}`} sub={`${timesPoints(st.n)}The players are writing...`} done={st.done} />
       )}
       {(s.phase === "stageVote" || s.phase === "stageReveal") && st?.prompt && <StageFace s={s} now={now} key={st.prompt.id} />}
       {s.phase === "finalAnswer" && f && (
-        <Writing s={s} now={now} title="FINAL ROUND" sub={f.count > 1 ? "Everyone answers this one, three times!" : "Everyone answers this one!"} done={f.done} prompt={f.prompt} />
+        <Writing s={s} now={now} title="FINAL ROUND" done={f.done} prompt={f.prompt}
+          sub={`${f.count > 1 ? "Three answers each!" : "Everyone answers!"} ${isStage(s)
+            ? `Worth ${stageFinalPoints(s.settings).toLocaleString()} points.`
+            : `${finalVotePoints(s.settings).toLocaleString()} points a vote.`}`} />
       )}
       {(s.phase === "finalVote" || s.phase === "finalReveal") && f && <FinalBoard s={s} now={now} />}
       {s.phase === "gameOver" && <Winner s={s} />}

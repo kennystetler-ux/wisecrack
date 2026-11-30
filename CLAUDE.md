@@ -34,14 +34,21 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 
 ## Prompts
 
-- Rounds 1 and 2 deal from one shuffled pool (a prompt's round label doesn't matter there).
+- Game length is the host's: `settings.rounds` (1-3 rounds before the final) and
+  `settings.laps` (the ring is dealt that many times: 2, 4 or 6 prompts each; stage shows
+  3, 6 or 9 per round). The answer clock is `answerSecs` x laps (x1.5 on stage).
+- Points climb: round n is worth n x (round 1 x1, 2 x2, 3 x3), and the final is one step
+  more (`finalMult` = rounds + 1), sized to the game's length (`finalVotePoints`,
+  `stageFinalPoints`). The owner asked for points to grow every round.
+- Every round deals from one shuffled pool (a prompt's round label doesn't matter there).
   The final uses prompts marked "final" or that ask for three things (`asksForThree`), and
   then each player writes 3 answers. With none, it uses a regular prompt and each player
   writes 1 answer (never three answers to a one-answer prompt; the owner asked for that).
 - Final round: every answer is its own option (`FinalRound.options`, "<player>:<line>",
   shuffled). Everyone picks 3 different options, never their own; each player scores
-  300 per vote their answers got (Help me! lines half). Stage shows: the audience picks 3
-  and 3000 is split by vote share. The TV pages through 15 options at a time while people
+  `finalVotePoints` per vote their answers got (1000 by default; Help me! lines half).
+  Stage shows: the audience picks 3 and `stageFinalPoints` (9000 by default) is split by
+  vote share. The TV pages through 15 options at a time while people
   vote, then shows the top 9 answers and the top 7 players' final-round totals.
 - Codes in prompt text: `<BLANK>` (or `______`) is drawn as an underline; `<ANYPLAYER>`
   becomes a random player's name at deal time (preferring someone not answering it).
@@ -69,9 +76,9 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   (`anon`). Would-be players sign up at the private link `/stageplayers?code=XXXX` (the host
   shares it; the audience never sees it): that join carries `player: true`, which marks them
   `volunteer`, and the host `pick`s 2-4. Audience phones have no "I want to play" button. Contestants answer
-  the same 3 prompts per round (`stage` state, phases `stageAnswer`/`stageVote`/`stageReveal`);
+  the same 3 (x laps) prompts per round (`stage` state, phases `stageAnswer`/`stageVote`/`stageReveal`);
   the audience picks one answer per prompt (share x 1000 x round multiplier, landslide
-  bonus at 90%). Final: audience picks one; split 3000 by share.
+  bonus at 90%). Final: audience picks 3; `stageFinalPoints` split by share.
 - Crowd cost: `visiblePlayers` sends audience phones only contestants, host and self; votes,
   audience joins and connects update the acting phone at once and batch the save and
   broadcast (`CROWD_FLUSH_MS`) in `worker/index.ts`. Tested with 150 bots

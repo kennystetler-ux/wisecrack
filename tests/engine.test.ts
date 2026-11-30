@@ -54,7 +54,7 @@ describe("lobby", () => {
 
   it("needs three players to start", () => {
     let s = join(join(createGame("TEST", 1), "a1234567"), "b1234567");
-    expect(reduce(s, { type: "start", playerId: "a1234567", deck: buildDeck(SEED_PROMPTS, 2, "all", Math.random) }, clock).error).toMatch(/at least 3/);
+    expect(reduce(s, { type: "start", playerId: "a1234567", deck: buildDeck(SEED_PROMPTS, 2, 2, "all", Math.random) }, clock).error).toMatch(/at least 3/);
   });
 });
 
@@ -71,7 +71,7 @@ function startedGame(n: number, settings: Partial<GameState["settings"]> = {}): 
   // Most tests skip answer approval; the approval tests turn it on.
   s = act(s, { type: "settings", playerId: ids(n)[0], patch: { approval: false, ...settings } });
   let i = 0;
-  const deck = buildDeck(SEED_PROMPTS, n, "all", () => ((i = (i * 9301 + 49297) % 233280) / 233280));
+  const deck = buildDeck(SEED_PROMPTS, n * (settings?.laps ?? 1), settings?.rounds ?? 2, "all", () => ((i = (i * 9301 + 49297) % 233280) / 233280));
   return act(s, { type: "start", playerId: ids(n)[0], deck });
 }
 function answerAll(s: GameState): GameState {
@@ -228,9 +228,9 @@ describe("round 1", () => {
     expect(s.phase).toBe("finalReveal");
     const total = Object.values(s.final!.result!.options).reduce((a, r) => a + r.votes, 0);
     expect(total).toBe(15);
-    // Each player scores 300 per vote their answers got, added up.
+    // Each player scores 1000 per vote (round 2 x1000, the final one step more) their answers got, added up.
     for (const [id, t] of Object.entries(s.final!.result!.players)) {
-      expect(t.points).toBe(t.votes * 300);
+      expect(t.points).toBe(t.votes * 1000);
       expect(s.players[id].score - before[id]).toBe(t.points);
     }
     const totals = viewFor(s, "tv").final!.totals!;
@@ -259,16 +259,16 @@ describe("round 1", () => {
 describe("dealing prompts", () => {
   const pool = SEED_PROMPTS;
   it("prefers prompts the room hasn't played", () => {
-    const first = buildDeck(pool, 5, "10+", Math.random);
-    const ids = new Set([...first.r1, ...first.r2, ...first.final].map((q) => q.id));
-    const second = buildDeck(pool, 5, "10+", Math.random, ids);
-    const again = [...second.r1, ...second.r2].filter((q) => ids.has(q.id));
+    const first = buildDeck(pool, 5, 2, "10+", Math.random);
+    const ids = new Set([...first.rounds[0], ...first.rounds[1], ...first.final].map((q) => q.id));
+    const second = buildDeck(pool, 5, 2, "10+", Math.random, ids);
+    const again = [...second.rounds[0], ...second.rounds[1]].filter((q) => ids.has(q.id));
     // 24 head-to-head prompts, 10 used: the next 10 can all be fresh.
     expect(again).toHaveLength(0);
   });
   it("keeps 10+ prompts out of all-ages games", () => {
-    const d = buildDeck(pool, 12, "all", Math.random);
-    expect([...d.r1, ...d.r2, ...d.final].every((q) => q.tier === "all")).toBe(true);
+    const d = buildDeck(pool, 12, 2, "all", Math.random);
+    expect([...d.rounds[0], ...d.rounds[1], ...d.final].every((q) => q.tier === "all")).toBe(true);
   });
 });
 
@@ -422,7 +422,7 @@ describe("prompt codes", () => {
     for (const id of ids(4)) s = join(s, id);
     s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
     const pool = [{ id: "x1", text: "What <ANYPLAYER> hides under the bed", round: "1" as const, tier: "all" as const }];
-    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, "all", Math.random) });
+    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, 2, "all", Math.random) });
     for (const m of s.round!.matchups) {
       const name = m.prompt.replace("What ", "").replace(" hides under the bed", "");
       expect(ids(4)).toContain(name);
@@ -439,19 +439,19 @@ describe("one pool for rounds 1 and 2", () => {
     ];
     const seen = { r1: new Set<string>(), r2: new Set<string>() };
     for (let i = 0; i < 40; i++) {
-      const d = buildDeck(pool, 3, "all", Math.random);
-      d.r1.forEach((q) => seen.r1.add(q.round));
-      d.r2.forEach((q) => seen.r2.add(q.round));
-      expect(new Set([...d.r1, ...d.r2].map((q) => q.id)).size).toBe(6);
+      const d = buildDeck(pool, 3, 2, "all", Math.random);
+      d.rounds[0].forEach((q) => seen.r1.add(q.round));
+      d.rounds[1].forEach((q) => seen.r2.add(q.round));
+      expect(new Set([...d.rounds[0], ...d.rounds[1]].map((q) => q.id)).size).toBe(6);
     }
     expect([...seen.r1].sort()).toEqual(["1", "2"]);
     expect([...seen.r2].sort()).toEqual(["1", "2"]);
   });
   it("uses a regular prompt for the final when none are marked final", () => {
     const pool = Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, text: `one ${i}`, round: "1" as const, tier: "all" as const }));
-    const d = buildDeck(pool, 3, "all", Math.random);
+    const d = buildDeck(pool, 3, 2, "all", Math.random);
     expect(d.final).toHaveLength(1);
-    expect([...d.r1, ...d.r2].map((q) => q.id)).not.toContain(d.final[0].id);
+    expect([...d.rounds[0], ...d.rounds[1]].map((q) => q.id)).not.toContain(d.final[0].id);
   });
 });
 
@@ -466,9 +466,9 @@ describe("three-answer prompts", () => {
       { id: "t1", text: "What are 3 <BLANK> found in a sock drawer?", round: "1" as const, tier: "all" as const },
     ];
     for (let i = 0; i < 20; i++) {
-      const d = buildDeck(pool, 3, "all", Math.random);
+      const d = buildDeck(pool, 3, 2, "all", Math.random);
       expect(d.final[0].id).toBe("t1");
-      expect([...d.r1, ...d.r2].map((q) => q.id)).not.toContain("t1");
+      expect([...d.rounds[0], ...d.rounds[1]].map((q) => q.id)).not.toContain("t1");
     }
   });
 });
@@ -478,7 +478,7 @@ describe("final answer count", () => {
     let s = createGame("TEST", 5);
     for (const id of ids(3)) s = join(s, id);
     s = act(s, { type: "settings", playerId: ids(3)[0], patch: { approval: false } });
-    s = act(s, { type: "start", playerId: ids(3)[0], deck: buildDeck(pool, 3, "all", Math.random) });
+    s = act(s, { type: "start", playerId: ids(3)[0], deck: buildDeck(pool, 3, 2, "all", Math.random) });
     for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
       if (s.phase === "answer") s = answerAll2(s);
       s = act(s, { type: "tick" }, 60_000);
@@ -523,7 +523,7 @@ describe("stage show", () => {
     s = act(s, { type: "volunteer", playerId: "crowd001", name: "Cousin Max" });
     return s;
   }
-  const deck = () => buildDeck([...heads, ...threes], 3, "all", Math.random);
+  const deck = () => buildDeck([...heads, ...threes], 3, 2, "all", Math.random);
 
   it("lets the audience join with no name, volunteer, and be picked", () => {
     let s = stageLobby();
@@ -612,7 +612,7 @@ describe("stage show", () => {
     expect(s.final!.count).toBe(3);
     for (const id of ["crowd000", "crowd001"]) s = act(s, { type: "finalAnswer", playerId: id, answers: ["x", "y", "z"] });
     expect(s.phase).toBe("finalVote");
-    // The audience picks 3 of the 6 answers; the final's 3000 is split by vote share.
+    // The audience picks 3 of the 6 answers; the final (3 prompts x 1000 x 3) is split by vote share.
     expect(viewFor(s, "crowd010").final!.myVoteCount).toBe(3);
     expect(viewFor(s, "crowd010").final!.entries).toHaveLength(6);
     expect(viewFor(s, "crowd000").final!.myVoteCount).toBe(0);
@@ -620,7 +620,7 @@ describe("stage show", () => {
     for (const id of stageVoters(s)) s = act(s, { type: "finalVote", playerId: id, keys: [0, 1, 2] });
     expect(s.phase).toBe("finalReveal");
     const split = Object.values(s.final!.result!.players).reduce((a, t) => a + t.points, 0);
-    expect(Math.abs(split - 3000)).toBeLessThanOrEqual(3);
+    expect(Math.abs(split - 9000)).toBeLessThanOrEqual(3);
     expect(viewFor(s, "tv").final!.entries.every((e) => e.voters === null)).toBe(true);
     s = act(s, { type: "tick" }, 13_000);
     expect(s.phase).toBe("gameOver");
@@ -653,7 +653,7 @@ describe("final: every answer is its own option", () => {
     s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
     const pool = [...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, text: `Head ${i}`, round: "1" as const, tier: "all" as const })),
       { id: "f", text: "Three things in a pocket", round: "final" as const, tier: "all" as const }];
-    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, "all", Math.random) });
+    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, 2, "all", Math.random) });
     for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
       if (s.phase === "answer") s = answerAll2(s);
       s = act(s, { type: "tick" }, 60_000);
@@ -672,9 +672,71 @@ describe("final: every answer is its own option", () => {
     }
     s = act(s, { type: "finalVote", playerId: a, keys: [keyOf("Coins"), keyOf("Phone"), keyOf("Note")] });
     const p = s.final!.result!.players;
-    expect(p[a]).toEqual({ votes: 6, points: 1800 });
-    expect(p[b]).toEqual({ votes: 2, points: 300 });
-    expect(p[c]).toEqual({ votes: 4, points: 1200 });
+    expect(p[a]).toEqual({ votes: 6, points: 6000 });
+    expect(p[b]).toEqual({ votes: 2, points: 1000 });
+    expect(p[c]).toEqual({ votes: 4, points: 4000 });
     expect(p[d]).toEqual({ votes: 0, points: 0 });
+  });
+});
+
+import { finalVotePoints, stageFinalPoints } from "../shared/engine";
+import { DEFAULT_SETTINGS } from "../shared/types";
+
+describe("game length", () => {
+  it("plays 3 rounds of 4 prompts each, worth x1, x2, x3, then a final worth more", () => {
+    let s = startedGame(4, { rounds: 3, laps: 2 });
+    for (const n of [1, 2, 3]) {
+      expect(s.phase).toBe("answer");
+      expect(s.round!.n).toBe(n);
+      expect(s.round!.mult).toBe(n);
+      expect(s.round!.matchups).toHaveLength(8);
+      // More prompts, more time: 2 x 90s.
+      expect(s.deadline! - clock).toBe(180_000);
+      for (const id of ids(4)) {
+        const mine = s.round!.matchups.filter((m) => m.authors.includes(id));
+        expect(mine).toHaveLength(4);
+        expect(mine.every((m) => m.authors[0] !== m.authors[1])).toBe(true);
+        expect(viewFor(s, id).round!.mine).toHaveLength(4);
+      }
+      // Every matchup has its own prompt (the 30-prompt test bank runs out by round 3).
+      if (n === 1) expect(new Set(s.round!.matchups.map((m) => m.promptId)).size).toBe(8);
+      s = answerAll(s);
+      s = act(s, { type: "tick" }, 3000);
+      const m = currentMatchup(s)!;
+      for (const id of ids(4).filter((id) => !m.authors.includes(id))) s = act(s, { type: "vote", playerId: id, side: 0 });
+      // A clean sweep: (1000 + 250) x the round number.
+      expect(s.round!.matchups.find((x) => x.id === m.id)!.result!.points).toEqual([1250 * n, 0]);
+      for (let i = 0; i < 40 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
+      expect(s.phase).toBe("scores");
+      s = act(s, { type: "next", playerId: ids(4)[0] });
+    }
+    expect(s.phase).toBe("finalAnswer");
+    // Final: one step past round 3 (x4), twice as long a game: 4 x 1000 x 2 / 3 votes.
+    expect(finalVotePoints(s.settings)).toBe(2650);
+  });
+
+  it("sizes the final one step above the last round", () => {
+    expect(finalVotePoints(DEFAULT_SETTINGS)).toBe(1000);
+    expect(finalVotePoints({ ...DEFAULT_SETTINGS, rounds: 1 })).toBe(650);
+    expect(finalVotePoints({ ...DEFAULT_SETTINGS, rounds: 3 })).toBe(1350);
+    expect(stageFinalPoints(DEFAULT_SETTINGS)).toBe(9000);
+    expect(stageFinalPoints({ ...DEFAULT_SETTINGS, laps: 2 })).toBe(18000);
+  });
+
+  it("goes straight to the final after one round when set to 1", () => {
+    let s = answerAll(startedGame(3, { rounds: 1 }));
+    for (let i = 0; i < 20 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
+    s = act(s, { type: "next", playerId: ids(3)[0] });
+    expect(s.phase).toBe("finalAnswer");
+  });
+
+  it("keeps the settings in range and locked once the game starts", () => {
+    let s = createGame("TEST", 1);
+    s = join(s, "host0001");
+    s = act(s, { type: "settings", playerId: "host0001", patch: { rounds: 9, laps: 0 } });
+    expect(s.settings.rounds).toBe(3);
+    expect(s.settings.laps).toBe(1);
+    const started = startedGame(3);
+    expect(reduce(started, { type: "settings", playerId: ids(3)[0], patch: { rounds: 3 } }, clock).error).toBeTruthy();
   });
 });

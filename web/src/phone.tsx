@@ -6,7 +6,7 @@ import { secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./c
 import { Logo, PromptText, Sticker, ordinal, ranked } from "./common/ui";
 import { actingHost, contestants, isHost } from "../../shared/engine";
 import { isRoomCode, type ClientAction } from "../../shared/protocol";
-import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, STAGE_MAX, STAGE_MIN, type GameView, type MatchupView, type Settings } from "../../shared/types";
+import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, STAGE_MAX, STAGE_MIN, STAGE_PROMPTS, type GameView, type MatchupView, type Settings } from "../../shared/types";
 
 // ------------------------------------------------------------------ identity
 // A seat (pid + token) per room lives in localStorage, so a phone that locks, reloads or
@@ -281,9 +281,14 @@ function SettingsCard({ s, act }: { s: GameView; act: (a: ClientAction) => void 
         <div style={{ marginTop: 8 }}>
           <Seg label="Game" value={st.mode} options={[["party", "Living room"], ["stage", "Stage show"]]}
             onChange={(v) => { if (v === st.mode || confirm(v === "stage" ? "Switch to a stage show? Everyone moves to the audience, and you pick 2 to 4 players." : "Switch to a living-room game? Everyone with a name plays.")) set({ mode: v }); }} />
-          <Stepper label="Answer time" value={st.answerSecs} step={15} limits={SETTING_LIMITS.answerSecs} unit="s" onChange={(v) => set({ answerSecs: v })} />
+          <Seg label="Rounds before the final" value={st.rounds} options={[[1, "1"], [2, "2"], [3, "3"]]} onChange={(v) => set({ rounds: v })} />
+          <Seg label={st.mode === "stage" ? "Prompts per round" : "Prompts each per round"} value={st.laps}
+            options={[1, 2, 3].map((n) => [n, String(n * (st.mode === "stage" ? STAGE_PROMPTS : 2))] as [number, string])} onChange={(v) => set({ laps: v })} />
+          {/* The time covers all of a round's prompts, so it grows with them. */}
+          <Stepper label="Answer time" value={st.answerSecs} step={15} limits={SETTING_LIMITS.answerSecs}
+            show={(v) => clockText(Math.round(v * st.laps * (st.mode === "stage" ? 1.5 : 1)))} onChange={(v) => set({ answerSecs: v })} />
           <Stepper label="Vote time" value={st.voteSecs} step={5} limits={SETTING_LIMITS.voteSecs} unit="s" onChange={(v) => set({ voteSecs: v })} />
-          <Seg label="Prompts" value={st.tier} options={[["all", "All ages"], ["10+", "+ 10 & up"]]} onChange={(v) => set({ tier: v })} />
+          <Seg label="Ages" value={st.tier} options={[["all", "All ages"], ["10+", "+ 10 & up"]]} onChange={(v) => set({ tier: v })} />
           <Seg label="Approve answers" value={st.approval} options={[[true, "On"], [false, "Off"]]} onChange={(v) => set({ approval: v })} />
           {st.mode === "party" && <Seg label="Team mode" value={st.teamMode} options={[[true, "On"], [false, "Off"]]} onChange={(v) => set({ teamMode: v })} />}
           {st.mode === "party" && <Stepper label="TV matchups (13+ players)" value={st.maxMatchups} step={1} limits={SETTING_LIMITS.maxMatchups} onChange={(v) => set({ maxMatchups: v })} />}
@@ -293,22 +298,26 @@ function SettingsCard({ s, act }: { s: GameView; act: (a: ClientAction) => void 
   );
 }
 
-function Stepper({ label, value, step, limits, unit = "", onChange }: {
-  label: string; value: number; step: number; limits: readonly [number, number]; unit?: string; onChange: (v: number) => void;
+/** 90 -> "90s"; 270 -> "4:30". */
+const clockText = (secs: number) => (secs < 120 ? `${secs}s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
+
+function Stepper({ label, value, step, limits, unit = "", show, onChange }: {
+  label: string; value: number; step: number; limits: readonly [number, number]; unit?: string;
+  show?: (v: number) => string; onChange: (v: number) => void;
 }) {
   return (
     <div className="setting">
       <span className="name">{label}</span>
       <span className="stepper">
         <button aria-label={`less ${label}`} disabled={value <= limits[0]} onClick={() => onChange(Math.max(limits[0], value - step))}>−</button>
-        <span className="val">{value}{unit}</span>
+        <span className="val">{show ? show(value) : `${value}${unit}`}</span>
         <button aria-label={`more ${label}`} disabled={value >= limits[1]} onClick={() => onChange(Math.min(limits[1], value + step))}>+</button>
       </span>
     </div>
   );
 }
 
-function Seg<T extends string | boolean>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Seg<T extends string | boolean | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <div className="setting">
       <span className="name">{label}</span>
@@ -632,7 +641,7 @@ function HostBar({ s, act }: { s: GameView; act: Act }) {
     s.phase === "answer" || s.phase === "finalAnswer" || s.phase === "stageAnswer" ? "END ANSWERING NOW" :
     s.phase === "vote" || s.phase === "finalVote" || s.phase === "stageVote" ? "CLOSE VOTING NOW" :
     s.phase === "reveal" || s.phase === "finalReveal" || s.phase === "stageReveal" ? "NEXT" :
-    s.phase === "scores" ? ((s.stage ?? s.round)?.n === 1 ? "START ROUND 2" : "ON TO THE FINAL") :
+    s.phase === "scores" ? (((s.stage ?? s.round)?.n ?? 0) < s.settings.rounds ? `START ROUND ${((s.stage ?? s.round)?.n ?? 0) + 1}` : "ON TO THE FINAL") :
     s.phase === "gameOver" ? "PLAY AGAIN" : null;
   const confirmFirst = ["answer", "vote", "finalAnswer", "finalVote", "stageAnswer", "stageVote"].includes(s.phase);
   return (

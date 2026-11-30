@@ -11,6 +11,9 @@
 const STAGE = process.argv.includes("--stage");
 const AUTO = process.argv.includes("--auto") || STAGE;
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+// --rounds=3 --laps=2: a longer game.
+const flag = (name) => { const f = process.argv.find((a) => a.startsWith(`--${name}=`)); return f ? Number(f.split("=")[1]) : undefined; };
+const LENGTH = { ...(flag("rounds") ? { rounds: flag("rounds") } : {}), ...(flag("laps") ? { laps: flag("laps") } : {}) };
 const COUNT = Number(args[0] ?? 5);
 const BASE = args[1] ?? "http://127.0.0.1:8787";
 const GIVEN_CODE = args[2]?.toUpperCase();
@@ -98,7 +101,7 @@ if (STAGE) {
   await host.open;
   host.send({ t: "join", name: "Host Bot" });
   await sleep(500);
-  host.act({ type: "settings", patch: { mode: "stage", approval: false, answerSecs: 30, voteSecs: 12 } });
+  host.act({ type: "settings", patch: { mode: "stage", approval: false, answerSecs: 30, voteSecs: 12, ...LENGTH } });
   await sleep(500);
   bots.push(host);
   for (let i = 0; i < COUNT; i++) {
@@ -137,7 +140,7 @@ if (STAGE) {
   };
 } else if (AUTO) {
   const host = bots[0];
-  host.act({ type: "settings", patch: { answerSecs: 30, voteSecs: 10 } });
+  host.act({ type: "settings", patch: { answerSecs: 30, voteSecs: 10, ...LENGTH } });
   await sleep(800);
   host.act({ type: "start" });
   log("Game started.");

@@ -7,7 +7,7 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 - [ ] Laptop plugged into the TV. Open **wisecrack.kennystetler.com/tv** and make it full screen
       (Chrome: View → Enter Full Screen). Click the screen once so sound turns on.
 - [ ] At **/admin**, check the bank has enough prompts: for 4 players you need at least
-      4 in round 1, 4 in round 2 and 1 final (more is better: no repeats on Play Again).
+      4 per round and 1 final (more is better: no repeats on Play Again).
 - [ ] Gather 4 phones, ideally an old iPhone and an Android among them. Wi-Fi or cellular both work.
 
 ## Joining
@@ -16,7 +16,9 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
       Names pop onto the TV; phone 1 shows **HOST**.
 - [ ] Phone 3 tries the **same name** as phone 2: it's refused and asked for another.
 - [ ] Phone 3 tries a name with a **rude word**: refused.
-- [ ] Phone 4 joins. Host opens **Settings**: answer time 60s, approval **On**, prompts **All ages**.
+- [ ] Phone 4 joins. Host opens **Settings**: approval **On**, ages **All ages**. Tap through
+      **Prompts each per round** (2 / 4 / 6) and watch the answer time grow; leave it on 2 and
+      **Rounds before the final** on 2 for this test.
 - [ ] Host opens **Players**, taps **Watch** on someone, then **Play** to bring them back.
 
 ## Round 1
@@ -42,6 +44,7 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 ## Round 2, final, winner
 
 - [ ] Round 2 says **Double points!** and points are doubled.
+- [ ] The final screen says how much each vote is worth (1,000 with 2 rounds).
 - [ ] Final round: everyone answers the same prompt with 3 answers. Try **HELP ME!** with one line filled.
 - [ ] Final vote: pick 3 (not your own), **SEND VOTES**. The reveal sorts by votes.
 - [ ] Winner screen with confetti and standings. Host taps **PLAY AGAIN**: the audience
@@ -68,4 +71,4 @@ what screen, what you expected.
 - [ ] The two players answer 3 prompts each; everyone else waits, then votes **A/B** on each.
 - [ ] Reveal shows percentages, who wrote what and points; a 90%+ win is a **LANDSLIDE!**
 - [ ] The small QR in the corner stays up all game: a late phone can scan and vote right away.
-- [ ] Final: the audience picks one favorite; winner screen.
+- [ ] Final: the audience picks 3 favorites; winner screen.
