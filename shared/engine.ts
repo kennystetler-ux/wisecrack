@@ -8,6 +8,7 @@ import {
 } from "./types";
 import { isBlocked } from "./wordfilter";
 import { HELP_ANSWERS, HELP_SHORT } from "./safety";
+import { fillPrompt } from "./prompts";
 
 const FAMILY_FRIENDLY = "Let's keep it family-friendly. Try different words.";
 
@@ -85,6 +86,17 @@ function shuffle<T>(s: GameState, a: T[]): T[] {
   return out;
 }
 
+/**
+ * Names for a prompt's <ANYPLAYER> codes, shuffled: players other than the ones answering
+ * it come first (it's funnier about someone else), then the rest.
+ */
+function namesFor(s: GameState, answering: string[]): string[] {
+  const all = contestants(s);
+  const others = shuffle(s, all.filter((p) => !answering.includes(p.id)));
+  const them = shuffle(s, all.filter((p) => answering.includes(p.id)));
+  return [...others, ...them].map((p) => p.name);
+}
+
 const setClock = (s: GameState, now: number, ms: number | null) => {
   s.deadline = ms === null ? null : now + ms;
   s.clockMs = ms;
@@ -101,7 +113,7 @@ function startRound(s: GameState, n: number, now: number) {
   const matchups: Matchup[] = people.map((_, i) => ({
     id: i,
     promptId: prompts[i % prompts.length].id,
-    prompt: prompts[i % prompts.length].text,
+    prompt: fillPrompt(prompts[i % prompts.length].text, namesFor(s, [people[i], people[(i + 1) % k]])),
     authors: [people[i], people[(i + 1) % k]],
     answers: [null, null],
     onTv: false,
@@ -262,7 +274,7 @@ const finalVoters = (s: GameState) => Object.keys(s.players).filter((id) => fina
 function startFinal(s: GameState, now: number) {
   const q = s.deck?.final[0];
   if (!q) return gameOver(s, now);
-  s.final = { promptId: q.id, prompt: q.text, entries: {}, order: [], votes: {}, result: null };
+  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), entries: {}, order: [], votes: {}, result: null };
   s.phase = "finalAnswer";
   setClock(s, now, s.settings.answerSecs * 1000);
 }
@@ -515,7 +527,7 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (!isHost(s, action.playerId)) return fail("Only the host can start the game.");
       if (s.phase !== "lobby") return fail("The game has already started.");
       if (contestants(s).length < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
-      if (!action.deck || action.deck.r1.length === 0) return fail("No prompts to play with.");
+      if (!action.deck || action.deck.r1.length === 0) return fail("The prompt bank is empty. Add prompts at /admin.");
       s.deck = action.deck;
       const ids = [...action.deck.r1, ...action.deck.r2, ...action.deck.final].map((q) => q.id);
       s.seen = Array.from(new Set([...(s.seen ?? []), ...ids])).slice(-600);

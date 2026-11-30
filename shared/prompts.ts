@@ -1,41 +1,5 @@
-// Placeholder prompts for testing, and the deck a game draws from.
-// The real bank lives in D1 (step 4); these seed it.
+// The deck a game draws from, and filling in prompt codes.
 import type { Prompt, Tier } from "./types";
-
-const p = (id: string, round: Prompt["round"], text: string, tier: Tier = "all"): Prompt => ({ id, round, text, tier });
-
-export const SEED_PROMPTS: Prompt[] = [
-  p("s01", "1", "The worst thing to find in your cereal box"),
-  p("s02", "1", "A terrible name for a pet goldfish"),
-  p("s03", "1", "What the dog is really thinking during dinner"),
-  p("s04", "1", "The secret ingredient in Grandma's famous cookies"),
-  p("s05", "1", "A flavor of ice cream that got rejected"),
-  p("s06", "1", "The worst superpower to have at school"),
-  p("s07", "1", "What's really at the bottom of the laundry basket"),
-  p("s08", "1", "A bad thing to yell on a roller coaster"),
-  p("s09", "1", "The real reason the dinosaurs disappeared"),
-  p("s10", "1", "A new rule for long car rides"),
-  p("s11", "1", "A strange thing to bring to show-and-tell"),
-  p("s12", "1", "The worst thing to hear from your dentist", "10+"),
-  p("s13", "2", "A terrible theme for a birthday party"),
-  p("s14", "2", "What the moon does all day"),
-  p("s15", "2", "The title of the world's most boring movie"),
-  p("s16", "2", "A new holiday everyone should celebrate"),
-  p("s17", "2", "Something you should never say to a pirate"),
-  p("s18", "2", "The worst advice a fortune cookie could give"),
-  p("s19", "2", "A weird thing in the school lost and found"),
-  p("s20", "2", "What cats write in their diaries"),
-  p("s21", "2", "A bad name for a superhero"),
-  p("s22", "2", "A bad text to accidentally send your teacher", "10+"),
-  p("s23", "2", "The most awkward thing that could happen at a wedding", "10+"),
-  p("s24", "2", "The worst excuse for not doing your chores"),
-  p("s25", "final", "Three things to pack for a trip to the moon"),
-  p("s26", "final", "Three words that describe a perfect Saturday"),
-  p("s27", "final", "Three things a robot would order at a restaurant"),
-  p("s28", "final", "Three bad names for a brand-new planet"),
-  p("s29", "final", "Three things you'd find in a wizard's backpack"),
-  p("s30", "final", "Three ways to annoy a dragon", "10+"),
-];
 
 /** The prompts one game uses, picked when it starts. */
 export interface Deck {
@@ -46,9 +10,10 @@ export interface Deck {
 
 /**
  * Picks prompts for a game of `players` contestants: one per player for each of rounds 1
- * and 2, and one final. Prefers each round's own prompts; if a round runs short it borrows
- * from the other round, and only repeats when the bank is truly too small. Prompts in
- * `avoid` (already played in this room) are used only when nothing fresh is left.
+ * and 2, from one shuffled pool (a prompt's round doesn't matter), and one for the final.
+ * The final uses prompts marked "final" or that ask for three things; with none, it uses a
+ * regular prompt (everyone writes three answers to it). Prompts in `avoid` (already played in this room) are used
+ * only when nothing fresh is left; a bank that's truly too small repeats rather than stall.
  * `random` returns [0, 1).
  */
 export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: () => number, avoid: Set<string> = new Set()): Deck {
@@ -62,13 +27,10 @@ export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: (
     return out;
   };
   const used = new Set<string>();
-  const take = (want: number, ...sources: Prompt[][]): Prompt[] => {
+  const take = (want: number, src: Prompt[]): Prompt[] => {
     const got: Prompt[] = [];
-    // Fresh prompts from every source (own round first), then ones this room has played.
-    const ordered = [
-      ...sources.flatMap((src) => shuffle(src.filter((q) => !avoid.has(q.id)))),
-      ...sources.flatMap((src) => shuffle(src.filter((q) => avoid.has(q.id)))),
-    ];
+    // Fresh prompts first, then ones this room has played.
+    const ordered = [...shuffle(src.filter((q) => !avoid.has(q.id))), ...shuffle(src.filter((q) => avoid.has(q.id)))];
     for (const q of ordered) {
       if (got.length >= want) return got;
       if (used.has(q.id)) continue;
@@ -76,16 +38,45 @@ export function buildDeck(pool: Prompt[], players: number, tier: Tier, random: (
       got.push(q);
     }
     // Still short: repeat prompts rather than stall the game.
-    const backup = shuffle(sources.flat());
+    const backup = shuffle(src);
     for (let i = 0; got.length < want && backup.length; i++) got.push(backup[i % backup.length]);
     return got;
   };
-  const r1 = allowed.filter((q) => q.round === "1");
-  const r2 = allowed.filter((q) => q.round === "2");
-  const fin = allowed.filter((q) => q.round === "final");
-  return {
-    r1: take(players, r1, r2),
-    r2: take(players, r2, r1),
-    final: take(1, fin.length ? fin : pool.filter((q) => q.round === "final")),
-  };
+  // Final-round prompts: marked "final", or asking for three things ("What are 3 <BLANK>?").
+  const isFinal = (q: Prompt) => q.round === "final" || asksForThree(q.text);
+  const heads = allowed.filter((q) => !isFinal(q));
+  const finals = allowed.filter(isFinal);
+  const r1 = take(players, heads);
+  const r2 = take(players, heads);
+  return { r1, r2, final: finals.length ? take(1, finals) : take(1, heads) };
 }
+
+/**
+ * Prompts that ask for three answers, so they belong in the final round:
+ * "What are 3 ...", "What are three ...", "Three ...", "Name 3 ...", "List three ...".
+ */
+export const asksForThree = (text: string) =>
+  /^\s*(what\s+(are|were|would\s+be)\s+(your\s+|the\s+)?|name\s+|list\s+|give\s+(me\s+)?)?(3|three)\b/i.test(text);
+
+// ------------------------------------------------------------ prompt codes
+
+/** How a blank to fill in is written in the bank: <BLANK>, or a run of underscores. */
+const BLANK_CODES = /<\s*blank\s*>|_{3,}/gi;
+/** A random player's name goes here: <ANYPLAYER> or <ANY PLAYER>. */
+const PLAYER_CODES = /<\s*any\s*player\s*>/gi;
+/** The one form screens draw as an underline. */
+export const BLANK = "<BLANK>";
+
+/**
+ * Prepares a prompt for a game: blanks become BLANK, and each <ANYPLAYER> becomes a name
+ * from `names` (in order, so pass them shuffled; reused if there are more codes than names).
+ */
+export function fillPrompt(text: string, names: string[]): string {
+  let i = 0;
+  return text
+    .replace(BLANK_CODES, BLANK)
+    .replace(PLAYER_CODES, () => (names.length ? names[i++ % names.length] : "someone"));
+}
+
+/** Splits a prepared prompt around its blanks, for drawing underlines. */
+export const splitBlanks = (text: string): string[] => text.split(BLANK);

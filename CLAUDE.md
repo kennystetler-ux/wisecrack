@@ -32,6 +32,16 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 - GitHub: kennystetler-ux/wisecrack (HTTPS remote). gh's active account is a different one,
   so push with `GH_TOKEN=$(gh auth token --user kennystetler-ux)` and a credential helper.
 
+## Prompts
+
+- Rounds 1 and 2 deal from one shuffled pool (a prompt's round label doesn't matter there).
+  The final uses prompts marked "final" or that ask for three things (`asksForThree`);
+  with none, it uses a regular prompt.
+- Codes in prompt text: `<BLANK>` (or `______`) is drawn as an underline; `<ANYPLAYER>`
+  becomes a random player's name at deal time (preferring someone not answering it).
+- There are no built-in prompts: an empty bank means the game can't start. `npm run db:pull`
+  copies the live bank into local dev (never into the repo).
+
 ## Product rules
 
 - First to join is the host. While the host's phone is offline, the longest-here

@@ -52,7 +52,7 @@ export interface ImportRow { line: number; prompt?: NewPrompt; skip?: string; ra
 /** "Round 1", "1" -> "1"; "round 2" -> "2"; "Final" -> "final". Rows for either round go in round 1. */
 export function readRound(v: string): Prompt["round"] | null {
   const s = v.trim().toLowerCase();
-  if (/^(final|last|final round)$/.test(s)) return "final";
+  if (/^last$/.test(s) || /\bfinal\b/.test(s)) return "final";
   if (/^(round\s*)?1$/.test(s)) return "1";
   if (/^(round\s*)?2$/.test(s)) return "2";
   if (/^(both|any|either|1\s*(-|or|&|and|\/)\s*2|rounds?\s*1\s*(-|or|&|and|\/)\s*2)$/.test(s)) return "1";

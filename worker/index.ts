@@ -1,7 +1,7 @@
 // Cloudflare Worker: routes requests and hosts one Durable Object per game room.
 import { DurableObject } from "cloudflare:workers";
 import { contestants, createGame, findByName, nextDeadline, reduce, viewFor } from "../shared/engine";
-import { buildDeck, SEED_PROMPTS } from "../shared/prompts";
+import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import type { Action, GameState } from "../shared/types";
@@ -226,12 +226,12 @@ export class Room extends DurableObject<Env> {
   /** Prompts for a new game from the bank, preferring ones this room hasn't played yet. */
   private async dealDeck() {
     const g = this.game!;
-    let pool = SEED_PROMPTS;
+    let pool: Awaited<ReturnType<typeof loadPrompts>> = [];
     try {
-      const rows = await loadPrompts(this.env.DB, g.settings.tier);
-      if (rows.length > 0) pool = rows;
+      pool = await loadPrompts(this.env.DB, g.settings.tier);
     } catch (e) {
-      console.error("Couldn't read the prompt bank; using the built-in prompts.", e);
+      // An empty deck makes the start fail with a message instead of a broken game.
+      console.error("Couldn't read the prompt bank.", e);
     }
     return buildDeck(pool, contestants(g).length, g.settings.tier, Math.random, new Set(g.seen ?? []));
   }

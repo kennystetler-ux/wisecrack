@@ -879,3 +879,13 @@ button { cursor: pointer; }
   margin-left: 0.5em;
   vertical-align: middle;
 }
+
+/* A fill-in-the-blank line inside a prompt. */
+.blank {
+  display: inline-block;
+  width: 2.6em;
+  height: 0.9em;
+  border-bottom: 0.12em solid currentColor;
+  margin: 0 0.15em;
+  vertical-align: baseline;
+}

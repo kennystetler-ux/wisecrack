@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import "./common/style.css";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { sfx, unlockAudio } from "./common/sound";
-import { Confetti, Logo, Sticker, TimerRing, ranked } from "./common/ui";
+import { Confetti, Logo, PromptText, Sticker, TimerRing, ranked } from "./common/ui";
 import { actingHost, audience, contestants } from "../../shared/engine";
 import { isRoomCode } from "../../shared/protocol";
 import { MIN_PLAYERS, type GameView, type MatchupView, type Player } from "../../shared/types";
@@ -228,7 +228,7 @@ function Writing({ s, now, title, sub, done: doneIds, prompt }: {
         </div>
         <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 11)" />
       </div>
-      {prompt && <div className="card prompt-card pop" style={{ flex: "none" }}>{prompt}</div>}
+      {prompt && <div className="card prompt-card pop" style={{ flex: "none" }}><PromptText text={prompt} /></div>}
       <div className={`roster-grid${size}`}>
         {people.map((p) => (
           <span key={p.id} className={`sticker writer${done.has(p.id) ? " done" : ""}`} style={{ background: done.has(p.id) ? p.color : "#fff" }}>
@@ -256,7 +256,7 @@ function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number })
     <div className="face">
       <div className="face-top">
         <div className="matchup-count">{r.current + 1} / {r.order.length}</div>
-        <div className="card prompt-card pop">{m.prompt}</div>
+        <div className="card prompt-card pop"><PromptText text={m.prompt} /></div>
         <div className="face-timer">{s.phase === "vote" && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
       </div>
       <div className="duel">
@@ -318,7 +318,7 @@ function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
     <div className="face">
       <div className="face-top">
         <div className="matchup-count">FINAL</div>
-        <div className="card prompt-card pop">{f.prompt}</div>
+        <div className="card prompt-card pop"><PromptText text={f.prompt} /></div>
         <div className="face-timer">{!revealed && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
       </div>
       <div className={`final-grid${size}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>

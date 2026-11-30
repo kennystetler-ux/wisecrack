@@ -41,6 +41,11 @@ describe("CSV", () => {
     ]);
   });
 
+  it("counts any round label with the word final as the final", () => {
+    const { rows } = readPromptCsv("prompt,round\nThree things in a sock drawer,Final (three answers)\nAnother,FINAL ROUND");
+    expect(rows.map((r) => r.prompt?.round)).toEqual(["final", "final"]);
+  });
+
   it("needs a prompt column and a round column", () => {
     expect(readPromptCsv("question\nHi").error).toBeTruthy();
     expect(readPromptCsv("round,tier\n1,all").error).toMatch(/prompt column/);

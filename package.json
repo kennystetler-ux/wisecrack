@@ -13,7 +13,8 @@
     "bots": "node scripts/bots.mjs",
     "check": "node scripts/check-rooms.mjs",
     "db:migrate": "wrangler d1 migrations apply wisecrack --remote",
-    "check:admin": "node scripts/check-admin.mjs"
+    "check:admin": "node scripts/check-admin.mjs",
+    "db:pull": "wrangler d1 export wisecrack --remote --table prompts --no-schema --output .wrangler/prompts-export.sql && wrangler d1 execute wisecrack --local --command \"DELETE FROM prompts\" && wrangler d1 execute wisecrack --local --file .wrangler/prompts-export.sql"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",

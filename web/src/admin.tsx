@@ -266,7 +266,7 @@ function Import({ onImport }: { onImport: (rows: { text: string; round: Round; t
     <div className="card admin-panel stack">
       <div className="import-help">
         A CSV with a header row. Needed: a <b>prompt</b> (or <b>text</b>) column and a <b>round</b> column (1, 2 or final).
-        Optional: <b>tier</b> (all ages or 10+) and <b>active</b> (yes or no). Prompts already in the bank are skipped.
+        Optional: <b>tier</b> (all ages or 10+) and <b>active</b> (yes or no). Prompts already in the bank are skipped. In prompts, <b>&lt;BLANK&gt;</b> shows as a fill-in line and <b>&lt;ANYPLAYER&gt;</b> becomes a random player's name.
       </div>
       <div className="row-form">
         <input type="file" accept=".csv,text/csv" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); }} />

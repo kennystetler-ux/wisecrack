@@ -60,7 +60,8 @@ describe("lobby", () => {
 
 // ------------------------------------------------------------ a round
 
-import { buildDeck, SEED_PROMPTS } from "../shared/prompts";
+import { buildDeck } from "../shared/prompts";
+import { TEST_PROMPTS as SEED_PROMPTS } from "./fixtures";
 import { currentMatchup, viewFor, contestants } from "../shared/engine";
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `player${String(i).padStart(3, "0")}`);
@@ -391,3 +392,71 @@ function answerAll2(s: GameState): GameState {
   });
   return s;
 }
+
+// ------------------------------------------------------------ prompt codes and the shared pool
+
+import { asksForThree, fillPrompt, splitBlanks, BLANK } from "../shared/prompts";
+
+describe("prompt codes", () => {
+  it("turns <BLANK>, <blank> and underscores into the one blank marker", () => {
+    expect(fillPrompt("A <BLANK> in the <blank > and ______ too", [])).toBe(`A ${BLANK} in the ${BLANK} and ${BLANK} too`);
+    expect(splitBlanks(fillPrompt("The best <BLANK> ever", []))).toEqual(["The best ", " ever"]);
+  });
+  it("puts players' names in for <ANYPLAYER>, one name per code", () => {
+    expect(fillPrompt("<ANYPLAYER> and < any player > went up the hill", ["Mom", "Lily"])).toBe("Mom and Lily went up the hill");
+  });
+  it("names a player in the game, preferring one who isn't answering that prompt", () => {
+    let s = createGame("TEST", 3);
+    for (const id of ids(4)) s = join(s, id);
+    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
+    const pool = [{ id: "x1", text: "What <ANYPLAYER> hides under the bed", round: "1" as const, tier: "all" as const }];
+    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, "all", Math.random) });
+    for (const m of s.round!.matchups) {
+      const name = m.prompt.replace("What ", "").replace(" hides under the bed", "");
+      expect(ids(4)).toContain(name);
+      expect(m.authors).not.toContain(name);
+    }
+  });
+});
+
+describe("one pool for rounds 1 and 2", () => {
+  it("deals round-2 prompts in round 1 and the other way round", () => {
+    const pool = [
+      ...Array.from({ length: 3 }, (_, i) => ({ id: `a${i}`, text: `one ${i}`, round: "1" as const, tier: "all" as const })),
+      ...Array.from({ length: 3 }, (_, i) => ({ id: `b${i}`, text: `two ${i}`, round: "2" as const, tier: "all" as const })),
+    ];
+    const seen = { r1: new Set<string>(), r2: new Set<string>() };
+    for (let i = 0; i < 40; i++) {
+      const d = buildDeck(pool, 3, "all", Math.random);
+      d.r1.forEach((q) => seen.r1.add(q.round));
+      d.r2.forEach((q) => seen.r2.add(q.round));
+      expect(new Set([...d.r1, ...d.r2].map((q) => q.id)).size).toBe(6);
+    }
+    expect([...seen.r1].sort()).toEqual(["1", "2"]);
+    expect([...seen.r2].sort()).toEqual(["1", "2"]);
+  });
+  it("uses a regular prompt for the final when none are marked final", () => {
+    const pool = Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, text: `one ${i}`, round: "1" as const, tier: "all" as const }));
+    const d = buildDeck(pool, 3, "all", Math.random);
+    expect(d.final).toHaveLength(1);
+    expect([...d.r1, ...d.r2].map((q) => q.id)).not.toContain(d.final[0].id);
+  });
+});
+
+describe("three-answer prompts", () => {
+  it.each(["What are 3 <BLANK> you'd pack?", "what are three things in a pocket", "Three words for Monday", "Name 3 rejected mascots", "List three bad ideas"])(
+    "sends %s to the final", (t) => expect(asksForThree(t)).toBe(true));
+  it.each(["There are three bears", "The worst <BLANK> in 3 words", "A 3-legged race prize"])(
+    "keeps %s in the head-to-head rounds", (t) => expect(asksForThree(t)).toBe(false));
+  it("deals them only in the final", () => {
+    const pool = [
+      ...Array.from({ length: 6 }, (_, i) => ({ id: `h${i}`, text: `head ${i}`, round: "1" as const, tier: "all" as const })),
+      { id: "t1", text: "What are 3 <BLANK> found in a sock drawer?", round: "1" as const, tier: "all" as const },
+    ];
+    for (let i = 0; i < 20; i++) {
+      const d = buildDeck(pool, 3, "all", Math.random);
+      expect(d.final[0].id).toBe("t1");
+      expect([...d.r1, ...d.r2].map((q) => q.id)).not.toContain("t1");
+    }
+  });
+});

@@ -1,5 +1,6 @@
 // Small pieces shared by the TV and the phones.
 import { useMemo, type CSSProperties } from "react";
+import { splitBlanks } from "../../../shared/prompts";
 
 export function Logo({ size }: { size: number | string }) {
   return (
@@ -89,4 +90,19 @@ export function ranked<T extends { score: number }>(list: T[]): (T & { place: nu
     if (i === 0 || p.score !== sorted[i - 1].score) place = i + 1;
     return { ...p, place };
   });
+}
+
+/** A prompt with its blanks drawn as underlines. */
+export function PromptText({ text }: { text: string }) {
+  const parts = splitBlanks(text);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <span key={i}>
+          {part}
+          {i < parts.length - 1 && <span className="blank" aria-label="blank" />}
+        </span>
+      ))}
+    </>
+  );
 }

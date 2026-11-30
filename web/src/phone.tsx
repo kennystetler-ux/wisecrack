@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./common/style.css";
 import { secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./common/net";
-import { Logo, Sticker, ordinal, ranked } from "./common/ui";
+import { Logo, PromptText, Sticker, ordinal, ranked } from "./common/ui";
 import { actingHost, contestants, isHost } from "../../shared/engine";
 import { isRoomCode, type ClientAction } from "../../shared/protocol";
 import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, type GameView, type MatchupView, type Settings } from "../../shared/types";
@@ -405,7 +405,7 @@ function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now
         <span className="pill">{idx + 1} of {mine.length}</span>
         <Clock s={s} now={now} />
       </div>
-      <div className="prompt-text">{next.prompt}</div>
+      <div className="prompt-text"><PromptText text={next.prompt} /></div>
       <textarea className="answer-box" rows={2} maxLength={ANSWER_MAX} value={text} autoFocus
         autoComplete="off" autoCorrect="on" spellCheck
         onChange={(e) => setText(e.target.value.replace(/\n/g, " "))}
@@ -434,7 +434,7 @@ function Voting({ s, m, act, now }: { s: GameView; m: MatchupView; act: Act; now
     <div className="stack">
       <div className="card stack">
         <div className="prompt-top"><span className="pill">Pick the funnier one</span><Clock s={s} now={now} /></div>
-        <div className="prompt-text small">{m.prompt}</div>
+        <div className="prompt-text small"><PromptText text={m.prompt} /></div>
       </div>
       <button className="btn answer-btn" onClick={() => act({ type: "vote", side: 0 })}>{a}</button>
       <button className="btn answer-btn alt" onClick={() => act({ type: "vote", side: 1 })}>{b}</button>
@@ -491,7 +491,7 @@ function FinalAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act
   return (
     <form className="card stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="prompt-top"><span className="pill">Final round</span><Clock s={s} now={now} /></div>
-      <div className="prompt-text">{f.prompt}</div>
+      <div className="prompt-text"><PromptText text={f.prompt} /></div>
       {texts.map((t, i) => (
         <label key={i} className="final-field">
           <span className="num">{i + 1}</span>
@@ -519,7 +519,7 @@ function FinalVoting({ s, act, now }: { s: GameView; act: Act; now: () => number
     <div className="stack">
       <div className="card stack">
         <div className="prompt-top"><span className="pill">Pick your {want} favorites</span><Clock s={s} now={now} /></div>
-        <div className="prompt-text small">{f.prompt}</div>
+        <div className="prompt-text small"><PromptText text={f.prompt} /></div>
       </div>
       {f.entries.map((e) => (
         <button key={e.key} disabled={e.mine} onClick={() => toggle(e.key)}
@@ -560,7 +560,7 @@ function ReviewList({ s, act }: { s: GameView; act: Act }) {
       </div>
       {items.map((it) => (
         <div key={it.key} className="review-item">
-          <div className="review-prompt">{it.prompt}</div>
+          <div className="review-prompt"><PromptText text={it.prompt} /></div>
           {it.lines.map((line, i) => (
             <div key={i} className="review-line">
               <span>{line}</span>
