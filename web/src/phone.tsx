@@ -14,6 +14,11 @@ import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, ST
 // a seat back by typing the same name (the server checks).
 
 const KEY = "wisecrack";
+/**
+ * The stage players' link (/stageplayers): the host sends this only to the people who
+ * might play. Joining here always asks for a name and puts you on the host's pick list.
+ */
+const PLAYER_LINK = location.pathname.replace(/\/+$/, "") === "/stageplayers";
 /** How long a phone keeps trying to return to its last room after being closed. */
 const RESUME_MS = 6 * 60 * 60 * 1000;
 
@@ -64,7 +69,7 @@ function PhoneApp() {
           if (n) localStorage.setItem(`${KEY}:name`, n);
           setName(n);
           saveCurrent(c);
-          if (fromUrl) history.replaceState(null, "", "/");
+          if (fromUrl) history.replaceState(null, "", location.pathname);
           setCode(c);
         }}
       />
@@ -89,7 +94,7 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
     fetch(`/api/rooms/${code}`).then((r) => r.json() as Promise<{ exists: boolean; teamMode?: boolean; quickJoin?: boolean }>).then((info) => {
       if (gone) return;
       setTeamMode(!!info.teamMode);
-      setQuick(!!info.quickJoin);
+      setQuick(!!info.quickJoin && !PLAYER_LINK);
       setErr(info.exists ? null : "No room with that code. Check the TV.");
     }).catch(() => {});
     return () => { gone = true; };
@@ -116,6 +121,7 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
     <div className="phone">
       <div className="center" style={{ margin: "34px 0 30px" }}>
         <Logo size={56} />
+        {PLAYER_LINK && <div className="player-pill">Player sign-up</div>}
       </div>
       <form className="card stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <label className="field">ROOM CODE
@@ -158,7 +164,10 @@ function InRoom({ code, name, onLeave }: { code: string; name: string; onLeave: 
     }
     if (room.state && !sentJoin.current) {
       sentJoin.current = true;
-      if (!room.state.players[seat.pid]) room.send({ t: "join", name });
+      const me = room.state.players[seat.pid];
+      if (!me) room.send({ t: "join", name, player: PLAYER_LINK });
+      // Already in the audience on this phone, now opening the players' link: sign up.
+      else if (PLAYER_LINK && me.audience && !me.volunteer && name) room.send({ t: "join", name, player: true });
     }
   }, [room.status, room.state, room, seat.pid, name]);
 
@@ -215,7 +224,7 @@ function JoinNameRetry({ room, code, onLeave }: { room: RoomConn; code: string; 
     return <div className="card center waiting">Joining room {code}...</div>;
   }
   return (
-    <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { localStorage.setItem(`${KEY}:name`, name.trim()); room.send({ t: "join", name }); } }}>
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { localStorage.setItem(`${KEY}:name`, name.trim()); room.send({ t: "join", name, player: PLAYER_LINK }); } }}>
       <label className="field">TRY ANOTHER NAME
         <input maxLength={NAME_MAX} value={name} autoFocus autoComplete="off" onChange={(e) => setName(e.target.value)} />
       </label>
@@ -641,6 +650,7 @@ function StageLobby({ s, me, act }: { s: GameView; me: string; act: Act }) {
   const onStage = contestants(s);
   const [name, setName] = useState("");
   const [asking, setAsking] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const self = !meP.audience ? (
     <div className="card you-card stack pop-soft">
@@ -665,10 +675,20 @@ function StageLobby({ s, me, act }: { s: GameView; me: string; act: Act }) {
     <div className="card you-card stack">
       <div className="big">You're in!</div>
       <div className="waiting">You'll vote on the answers. Watch the TV.</div>
-      {!amHost && <button className="btn quiet" onClick={() => setAsking(true)}>I WANT TO PLAY</button>}
     </div>
   );
   if (!amHost) return self;
+
+  const playerLink = `${location.origin}/stageplayers?code=${s.code}`;
+  const share = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: "Play in Wisecrack!", url: playerLink });
+      else {
+        await navigator.clipboard.writeText(playerLink);
+        setCopied(true);
+      }
+    } catch { /* cancelled */ }
+  };
 
   const volunteers = Object.values(s.players).filter((p) => p.audience && p.volunteer).sort((a, b) => a.joinedAt - b.joinedAt);
   const ok = onStage.length >= STAGE_MIN && onStage.length <= STAGE_MAX;
@@ -682,6 +702,12 @@ function StageLobby({ s, me, act }: { s: GameView; me: string; act: Act }) {
         </button>
       </div>
       <div className="card stack">
+        <div className="section-title">Player sign-up link</div>
+        <div className="waiting">Send this only to people who might play. Everyone else just scans the TV.</div>
+        <div className="link-box">{playerLink.replace(/^https?:\/\//, "")}</div>
+        <button className="btn quiet" onClick={share}>{copied ? "COPIED!" : "SHARE LINK"}</button>
+      </div>
+      <div className="card stack">
         <div className="section-title">Playing ({onStage.length} of {STAGE_MAX})</div>
         {onStage.length === 0 && <div className="waiting">Pick from the volunteers below.</div>}
         {onStage.map((p) => (
@@ -692,7 +718,7 @@ function StageLobby({ s, me, act }: { s: GameView; me: string; act: Act }) {
           </div>
         ))}
         <div className="section-title" style={{ marginTop: 14 }}>Want to play ({volunteers.length})</div>
-        {volunteers.length === 0 && <div className="waiting">Anyone can tap "I want to play" on their phone.</div>}
+        {volunteers.length === 0 && <div className="waiting">People who sign up at the link above show up here.</div>}
         {volunteers.map((p) => (
           <div key={p.id} className="person">
             <span className={`sticker${p.connected ? "" : " offline"}`} style={{ background: p.color }}>{p.name}</span>

@@ -527,6 +527,20 @@ describe("stage show", () => {
     expect(stageVoters(s)).toHaveLength(19);
   });
 
+  it("signs up players who join from the players' link, and only them", () => {
+    let s = stageLobby();
+    s = act(s, { type: "join", playerId: "linker01", name: "Uncle Ted", volunteer: true });
+    expect(s.players.linker01).toMatchObject({ audience: true, volunteer: true, name: "Uncle Ted" });
+    // An audience phone that later opens the link signs up too.
+    s = act(s, { type: "join", playerId: "crowd007", name: "Grandpa Lou", volunteer: true });
+    expect(s.players.crowd007).toMatchObject({ volunteer: true, anon: false, name: "Grandpa Lou" });
+    // A plain named join (the normal link) doesn't.
+    s = act(s, { type: "join", playerId: "plain001", name: "Just Watching" });
+    expect(s.players.plain001.volunteer).toBeUndefined();
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "linker01", on: true });
+    expect(contestants(s).map((p) => p.name)).toEqual(["Uncle Ted"]);
+  });
+
   it("sends audience phones only the people they need", () => {
     let s = stageLobby();
     s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd000", on: true });

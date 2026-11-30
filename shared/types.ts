@@ -377,7 +377,8 @@ export type GameView = Omit<GameState, "seed" | "rng" | "round" | "stage" | "dec
 };
 
 export type Action =
-  | { type: "join"; playerId: string; name: string }
+  /** `volunteer`: signed up at the stage players' link (/stageplayers). */
+  | { type: "join"; playerId: string; name: string; volunteer?: boolean }
   | { type: "connect"; playerId: string }
   | { type: "disconnect"; playerId: string }
   | { type: "settings"; playerId: string; patch: Partial<Settings> }

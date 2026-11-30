@@ -61,7 +61,9 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 ## Stage show (`settings.mode === "stage"`)
 
 - 2-4 contestants, any size audience. Once a host exists, phones join with no name
-  (`anon`); anyone can `volunteer` with a name and the host `pick`s 2-4. Contestants answer
+  (`anon`). Would-be players sign up at the private link `/stageplayers?code=XXXX` (the host
+  shares it; the audience never sees it): that join carries `player: true`, which marks them
+  `volunteer`, and the host `pick`s 2-4. Audience phones have no "I want to play" button. Contestants answer
   the same 3 prompts per round (`stage` state, phases `stageAnswer`/`stageVote`/`stageReveal`);
   the audience picks one answer per prompt (share x 1000 x round multiplier, landslide
   bonus at 90%). Final: audience picks one; split 3000 by share.

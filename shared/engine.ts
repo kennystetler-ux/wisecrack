@@ -654,7 +654,10 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (clash && clash.id !== action.playerId) return fail(`Someone is already called ${clash.name}. Try another name.`);
       if (me) {
         me.name = name;
+        me.anon = false;
         me.connected = true;
+        // An audience phone that opens the players' link signs up to play.
+        if (action.volunteer && isStage(s) && me.audience && s.phase === "lobby") me.volunteer = true;
         return done();
       }
       if (Object.keys(s.players).length >= (isStage(s) ? STAGE_MAX_PEOPLE : MAX_PEOPLE)) return fail("This room is full.");
@@ -668,6 +671,8 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
         score: 0,
         // Stage shows: everyone starts in the audience; the host picks who plays.
         audience: s.phase !== "lobby" || (isStage(s) && !!s.hostId),
+        // Signed up at the players' link: on the host's list to pick from.
+        volunteer: action.volunteer && isStage(s) && !!s.hostId && s.phase === "lobby" ? true : undefined,
       };
       if (!s.hostId && s.phase === "lobby") s.hostId = action.playerId;
       return done();

@@ -7,7 +7,8 @@ export type ClientAction = Action extends infer A
   : never;
 
 export type ClientMessage =
-  | { t: "join"; name: string }
+  /** `player`: joining from the stage players' link (/stageplayers), to be picked to play. */
+  | { t: "join"; name: string; player?: boolean }
   | { t: "act"; action: ClientAction };
 // Heartbeats are the plain text "ping"; the room's auto-response answers "pong" without waking it.
 

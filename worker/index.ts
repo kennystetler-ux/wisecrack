@@ -172,7 +172,7 @@ export class Room extends DurableObject<Env> {
           this.tokens[att.playerId] = att.token;
           await this.ctx.storage.put("tokens", this.tokens);
         }
-        await this.apply({ type: "join", playerId: att.playerId, name: msg.name }, ws);
+        await this.apply({ type: "join", playerId: att.playerId, name: msg.name, volunteer: msg.player === true }, ws);
         return;
       }
       case "act": {

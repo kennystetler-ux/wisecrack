@@ -20,6 +20,8 @@ export default defineConfig({
         index: resolve(__dirname, "web/index.html"),
         tv: resolve(__dirname, "web/tv.html"),
         admin: resolve(__dirname, "web/admin.html"),
+        // The stage players' sign-up link: the same phone app, in "player" mode.
+        stageplayers: resolve(__dirname, "web/stageplayers.html"),
       },
     },
   },
