@@ -34,7 +34,7 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 
 ## Prompts
 
-- Game length is the host's: `settings.rounds` (1-3 rounds before the final) and
+- Game length is the host's: `settings.rounds` (1-3 rounds before the final, default 3) and
   `settings.laps` (the ring is dealt that many times: 2, 4 or 6 prompts each; stage shows
   3, 6 or 9 per round). The answer clock is `answerSecs` x laps (x1.5 on stage).
 - Points climb: round n is worth n x (round 1 x1, 2 x2, 3 x3), and the final is one step
@@ -46,8 +46,8 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   writes 1 answer (never three answers to a one-answer prompt; the owner asked for that).
 - Final round: every answer is its own option (`FinalRound.options`, "<player>:<line>",
   shuffled). Everyone picks 3 different options, never their own; each player scores
-  `finalVotePoints` per vote their answers got (1000 by default; Help me! lines half).
-  Stage shows: the audience picks 3 and `stageFinalPoints` (9000 by default) is split by
+  `finalVotePoints` per vote their answers got (1350 with the default 3 rounds; Help me! lines half).
+  Stage shows: the audience picks 3 and `stageFinalPoints` (12000 by default) is split by
   vote share. The TV pages through 15 options at a time while people
   vote, then shows the top 9 answers and the top 7 players' final-round totals.
 - Codes in prompt text: `<BLANK>` (or `______`) is drawn as an underline; `<ANYPLAYER>`

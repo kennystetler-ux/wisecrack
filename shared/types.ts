@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   approval: true,
   teamMode: false,
   maxMatchups: 8,
-  rounds: 2,
+  rounds: 3,
   laps: 1,
 };
 

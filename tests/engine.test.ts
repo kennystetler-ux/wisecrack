@@ -69,7 +69,7 @@ function startedGame(n: number, settings: Partial<GameState["settings"]> = {}): 
   let s = createGame("TEST", 7);
   for (const id of ids(n)) s = join(s, id);
   // Most tests skip answer approval; the approval tests turn it on.
-  s = act(s, { type: "settings", playerId: ids(n)[0], patch: { approval: false, ...settings } });
+  s = act(s, { type: "settings", playerId: ids(n)[0], patch: { approval: false, rounds: 2, ...settings } });
   let i = 0;
   const deck = buildDeck(SEED_PROMPTS, n * (settings?.laps ?? 1), settings?.rounds ?? 2, "all", () => ((i = (i * 9301 + 49297) % 233280) / 233280));
   return act(s, { type: "start", playerId: ids(n)[0], deck });
@@ -420,7 +420,7 @@ describe("prompt codes", () => {
   it("names a player in the game, preferring one who isn't answering that prompt", () => {
     let s = createGame("TEST", 3);
     for (const id of ids(4)) s = join(s, id);
-    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
+    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false, rounds: 2 } });
     const pool = [{ id: "x1", text: "What <ANYPLAYER> hides under the bed", round: "1" as const, tier: "all" as const }];
     s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, 2, "all", Math.random) });
     for (const m of s.round!.matchups) {
@@ -477,7 +477,7 @@ describe("final answer count", () => {
   function toFinal(pool: { id: string; text: string; round: "1" | "2" | "final"; tier: "all" }[]) {
     let s = createGame("TEST", 5);
     for (const id of ids(3)) s = join(s, id);
-    s = act(s, { type: "settings", playerId: ids(3)[0], patch: { approval: false } });
+    s = act(s, { type: "settings", playerId: ids(3)[0], patch: { approval: false, rounds: 2 } });
     s = act(s, { type: "start", playerId: ids(3)[0], deck: buildDeck(pool, 3, 2, "all", Math.random) });
     for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
       if (s.phase === "answer") s = answerAll2(s);
@@ -517,7 +517,7 @@ describe("stage show", () => {
   function stageLobby() {
     let s = createGame("TEST", 9);
     s = join(s, "host0001", "Emcee");
-    s = act(s, { type: "settings", playerId: "host0001", patch: { mode: "stage", approval: false } });
+    s = act(s, { type: "settings", playerId: "host0001", patch: { mode: "stage", approval: false, rounds: 2 } });
     for (let i = 0; i < 20; i++) s = act(s, { type: "join", playerId: `crowd${String(i).padStart(3, "0")}`, name: "" });
     s = act(s, { type: "volunteer", playerId: "crowd000", name: "Aunt Jo" });
     s = act(s, { type: "volunteer", playerId: "crowd001", name: "Cousin Max" });
@@ -650,7 +650,7 @@ describe("final: every answer is its own option", () => {
   it("scores each answer's votes for its writer, half for Help me! lines", () => {
     let s = createGame("TEST", 11);
     for (const id of ids(4)) s = join(s, id);
-    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
+    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false, rounds: 2 } });
     const pool = [...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, text: `Head ${i}`, round: "1" as const, tier: "all" as const })),
       { id: "f", text: "Three things in a pocket", round: "final" as const, tier: "all" as const }];
     s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, 2, "all", Math.random) });
@@ -716,11 +716,12 @@ describe("game length", () => {
   });
 
   it("sizes the final one step above the last round", () => {
-    expect(finalVotePoints(DEFAULT_SETTINGS)).toBe(1000);
+    expect(DEFAULT_SETTINGS.rounds).toBe(3);
+    expect(finalVotePoints(DEFAULT_SETTINGS)).toBe(1350);
+    expect(finalVotePoints({ ...DEFAULT_SETTINGS, rounds: 2 })).toBe(1000);
     expect(finalVotePoints({ ...DEFAULT_SETTINGS, rounds: 1 })).toBe(650);
-    expect(finalVotePoints({ ...DEFAULT_SETTINGS, rounds: 3 })).toBe(1350);
-    expect(stageFinalPoints(DEFAULT_SETTINGS)).toBe(9000);
-    expect(stageFinalPoints({ ...DEFAULT_SETTINGS, laps: 2 })).toBe(18000);
+        expect(stageFinalPoints(DEFAULT_SETTINGS)).toBe(12000);
+    expect(stageFinalPoints({ ...DEFAULT_SETTINGS, rounds: 2, laps: 2 })).toBe(18000);
   });
 
   it("goes straight to the final after one round when set to 1", () => {

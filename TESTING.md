@@ -17,8 +17,8 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 - [ ] Phone 3 tries the **same name** as phone 2: it's refused and asked for another.
 - [ ] Phone 3 tries a name with a **rude word**: refused.
 - [ ] Phone 4 joins. Host opens **Settings**: approval **On**, ages **All ages**. Tap through
-      **Prompts each per round** (2 / 4 / 6) and watch the answer time grow; leave it on 2 and
-      **Rounds before the final** on 2 for this test.
+      **Prompts each per round** (2 / 4 / 6) and watch the answer time grow; leave it on 2, and set
+      **Rounds before the final** to 2 for a shorter test.
 - [ ] Host opens **Players**, taps **Watch** on someone, then **Play** to bring them back.
 
 ## Round 1
