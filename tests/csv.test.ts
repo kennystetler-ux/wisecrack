@@ -33,7 +33,7 @@ describe("CSV", () => {
     const { rows } = readPromptCsv(["text,round,tier", ",1,all", "Fine one,7,all", "Another,1,teens", "Fine one,2,all", "Dup,1,all", "dup,2,all"].join("\n"));
     expect(rows.map((r) => [r.line, r.skip ?? "ok"])).toEqual([
       [2, "No prompt text."],
-      [3, 'Round "7" isn\'t 1, 2 or final.'],
+      [3, 'Round "7" isn\'t 1, 2, 3 or final.'],
       [4, 'Tier "teens" isn\'t "all ages" or "10+".'],
       [5, "ok"],
       [6, "ok"],
@@ -42,8 +42,8 @@ describe("CSV", () => {
   });
 
   it("counts any round label with the word final as the final", () => {
-    const { rows } = readPromptCsv("prompt,round\nThree things in a sock drawer,Final (three answers)\nAnother,FINAL ROUND");
-    expect(rows.map((r) => r.prompt?.round)).toEqual(["final", "final"]);
+    const { rows } = readPromptCsv("prompt,round\nThree things in a sock drawer,Final (three answers)\nAnother,FINAL ROUND\nA third,3\nA fourth,Round 3");
+    expect(rows.map((r) => r.prompt?.round)).toEqual(["final", "final", "final", "final"]);
   });
 
   it("needs a prompt column and a round column", () => {

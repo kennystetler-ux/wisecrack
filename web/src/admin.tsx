@@ -265,7 +265,7 @@ function Import({ onImport }: { onImport: (rows: { text: string; round: Round; t
   return (
     <div className="card admin-panel stack">
       <div className="import-help">
-        A CSV with a header row. Needed: a <b>prompt</b> (or <b>text</b>) column and a <b>round</b> column (1, 2 or final).
+        A CSV with a header row. Needed: a <b>prompt</b> (or <b>text</b>) column and a <b>round</b> column (1, 2, or 3 for the final).
         Optional: <b>tier</b> (all ages or 10+) and <b>active</b> (yes or no). Prompts already in the bank are skipped. In prompts, <b>&lt;BLANK&gt;</b> shows as a fill-in line and <b>&lt;ANYPLAYER&gt;</b> becomes a random player's name.
       </div>
       <div className="row-form">

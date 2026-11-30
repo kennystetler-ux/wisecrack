@@ -33,7 +33,7 @@ function clean(p: Partial<Record<keyof NewPrompt, unknown>>): NewPrompt | string
   if (!text) return "Prompt text is empty.";
   if (text.length > PROMPT_MAX) return `Prompts can be ${PROMPT_MAX} characters at most.`;
   const round = readRound(String(p.round ?? ""));
-  if (!round) return "Round must be 1, 2 or final.";
+  if (!round) return "Round must be 1, 2, or 3 (final).";
   const tier = readTier(String(p.tier ?? "all"));
   if (!tier) return 'Tier must be "all" or "10+".';
   const active = typeof p.active === "boolean" ? p.active : readActive(String(p.active ?? ""));
