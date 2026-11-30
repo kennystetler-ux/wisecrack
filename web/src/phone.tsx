@@ -6,7 +6,7 @@ import { secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./c
 import { Logo, PromptText, Sticker, ordinal, ranked } from "./common/ui";
 import { actingHost, contestants, isHost } from "../../shared/engine";
 import { isRoomCode, type ClientAction } from "../../shared/protocol";
-import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, type GameView, type MatchupView, type Settings } from "../../shared/types";
+import { ANSWER_MAX, FINAL_ANSWER_MAX, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, STAGE_MAX, STAGE_MIN, type GameView, type MatchupView, type Settings } from "../../shared/types";
 
 // ------------------------------------------------------------------ identity
 // A seat (pid + token) per room lives in localStorage, so a phone that locks, reloads or
@@ -60,7 +60,8 @@ function PhoneApp() {
         initialCode={fromUrl}
         initialName={name}
         onJoin={(c, n) => {
-          localStorage.setItem(`${KEY}:name`, n);
+          // A stage-show audience joins with no name; keep the remembered one for next time.
+          if (n) localStorage.setItem(`${KEY}:name`, n);
           setName(n);
           saveCurrent(c);
           if (fromUrl) history.replaceState(null, "", "/");
@@ -76,6 +77,8 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(initialName);
   const [teamMode, setTeamMode] = useState(false);
+  /** A stage show's audience joins with one tap: no name. */
+  const [quick, setQuick] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -83,9 +86,10 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
   useEffect(() => {
     if (!isRoomCode(code)) return;
     let gone = false;
-    fetch(`/api/rooms/${code}`).then((r) => r.json() as Promise<{ exists: boolean; teamMode?: boolean }>).then((info: { exists: boolean; teamMode?: boolean }) => {
+    fetch(`/api/rooms/${code}`).then((r) => r.json() as Promise<{ exists: boolean; teamMode?: boolean; quickJoin?: boolean }>).then((info) => {
       if (gone) return;
       setTeamMode(!!info.teamMode);
+      setQuick(!!info.quickJoin);
       setErr(info.exists ? null : "No room with that code. Check the TV.");
     }).catch(() => {});
     return () => { gone = true; };
@@ -95,13 +99,13 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
     const c = code.trim().toUpperCase();
     const n = name.replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
     if (!isRoomCode(c)) return setErr("Room codes are 4 letters, like on the TV.");
-    if (!n) return setErr(teamMode ? "Type your team's name." : "Type your name.");
+    if (!n && !quick) return setErr(teamMode ? "Type your team's name." : "Type your name.");
     setBusy(true);
     setErr(null);
     try {
       const info = (await (await fetch(`/api/rooms/${c}`)).json()) as { exists: boolean };
       if (!info.exists) throw new Error("No room with that code. Check the TV.");
-      onJoin(c, n);
+      onJoin(c, quick ? "" : n);
     } catch (e) {
       setErr((e as Error).message === "Failed to fetch" ? "Can't reach the game. Check your Wi-Fi." : (e as Error).message);
       setBusy(false);
@@ -118,10 +122,10 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
           <input className="code" maxLength={4} value={code} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false}
             inputMode="text" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} />
         </label>
-        <label className="field">{teamMode ? "TEAM NAME" : "YOUR NAME"}
+        {!quick && <label className="field">{teamMode ? "TEAM NAME" : "YOUR NAME"}
           <input maxLength={NAME_MAX} value={name} autoComplete="off" autoCorrect="off" spellCheck={false}
             placeholder={teamMode ? "Grandma & Lily" : ""} onChange={(e) => setName(e.target.value)} />
-        </label>
+        </label>}
         {err && <div className="error-text">{err}</div>}
         <button className="btn go" type="submit" disabled={busy}>{busy ? "JOINING..." : "JOIN"}</button>
       </form>
@@ -188,7 +192,7 @@ function InRoom({ code, name, onLeave }: { code: string; name: string; onLeave: 
       {room.status !== "open" && s && <div className="conn-bar">Reconnecting...</div>}
       <div className="phone-head">
         <Logo size={30} />
-        {me && <Sticker name={me.name} color={me.color} className="me" />}
+        {me && !me.anon && <Sticker name={me.name} color={me.color} className="me" />}
       </div>
       {!s || !me ? (
         <JoinNameRetry room={room} code={code} onLeave={onLeave} />
@@ -224,6 +228,7 @@ function JoinNameRetry({ room, code, onLeave }: { room: RoomConn; code: string; 
 // ------------------------------------------------------------------ lobby
 
 function Lobby({ s, me, act }: { s: GameView; me: string; act: (a: ClientAction) => void }) {
+  if (s.settings.mode === "stage") return <StageLobby s={s} me={me} act={act} />;
   const host = actingHost(s);
   const amHost = isHost(s, me);
   const meP = s.players[me];
@@ -265,12 +270,14 @@ function SettingsCard({ s, act }: { s: GameView; act: (a: ClientAction) => void 
       </button>
       {open && (
         <div style={{ marginTop: 8 }}>
+          <Seg label="Game" value={st.mode} options={[["party", "Living room"], ["stage", "Stage show"]]}
+            onChange={(v) => { if (v === st.mode || confirm(v === "stage" ? "Switch to a stage show? Everyone moves to the audience, and you pick 2 to 4 players." : "Switch to a living-room game? Everyone with a name plays.")) set({ mode: v }); }} />
           <Stepper label="Answer time" value={st.answerSecs} step={15} limits={SETTING_LIMITS.answerSecs} unit="s" onChange={(v) => set({ answerSecs: v })} />
           <Stepper label="Vote time" value={st.voteSecs} step={5} limits={SETTING_LIMITS.voteSecs} unit="s" onChange={(v) => set({ voteSecs: v })} />
           <Seg label="Prompts" value={st.tier} options={[["all", "All ages"], ["10+", "+ 10 & up"]]} onChange={(v) => set({ tier: v })} />
           <Seg label="Approve answers" value={st.approval} options={[[true, "On"], [false, "Off"]]} onChange={(v) => set({ approval: v })} />
-          <Seg label="Team mode" value={st.teamMode} options={[[true, "On"], [false, "Off"]]} onChange={(v) => set({ teamMode: v })} />
-          <Stepper label="TV matchups (13+ players)" value={st.maxMatchups} step={1} limits={SETTING_LIMITS.maxMatchups} onChange={(v) => set({ maxMatchups: v })} />
+          {st.mode === "party" && <Seg label="Team mode" value={st.teamMode} options={[[true, "On"], [false, "Off"]]} onChange={(v) => set({ teamMode: v })} />}
+          {st.mode === "party" && <Stepper label="TV matchups (13+ players)" value={st.maxMatchups} step={1} limits={SETTING_LIMITS.maxMatchups} onChange={(v) => set({ maxMatchups: v })} />}
         </div>
       )}
     </div>
@@ -343,13 +350,16 @@ type Act = (a: ClientAction) => void;
 
 function Play({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
   const amHost = isHost(s, me);
-  const r = s.round!;
-  const cur = r.matchups.find((m) => m.id === r.order[r.current]) ?? null;
+  const r = s.round;
+  const cur = r ? r.matchups.find((m) => m.id === r.order[r.current]) ?? null : null;
   const hostId = actingHost(s);
   const host = hostId ? s.players[hostId] : null;
   return (
     <div className="stack">
       {s.phase === "answer" && <Answering s={s} me={me} act={act} now={now} />}
+      {s.phase === "stageAnswer" && <StageAnswering s={s} me={me} act={act} now={now} />}
+      {s.phase === "stageVote" && <StageVoting s={s} act={act} now={now} />}
+      {s.phase === "stageReveal" && <StageResult s={s} />}
       {s.phase === "approving" && !amHost && <Note big="Checking answers..." small={host ? `${host.name} is reading them.` : undefined} />}
       {amHost && s.review.length > 0 && <ReviewList s={s} act={act} />}
       {amHost && s.phase === "approving" && s.review.length === 0 && <Note big="All checked!" />}
@@ -383,7 +393,26 @@ function Clock({ s, now }: { s: GameView; now: () => number }) {
 
 function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
   const r = s.round!;
-  const mine = r.mine;
+  return (
+    <AnswerForm s={s} me={me} now={now} mine={r.mine} done={r.done.length}
+      send={(id, text, help) => act({ type: "answer", matchupId: id, text, help })} />
+  );
+}
+
+function StageAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
+  const st = s.stage!;
+  if (s.players[me]?.audience) return <Note big="The players are writing..." small="You'll vote on their answers in a moment." />;
+  return (
+    <AnswerForm s={s} me={me} now={now} mine={st.mine} done={st.done.length}
+      send={(id, text, help) => act({ type: "stageAnswer", promptId: id, text, help })} />
+  );
+}
+
+/** One prompt at a time: type an answer, or ask for help. */
+function AnswerForm({ s, me, now, mine, done, send }: {
+  s: GameView; me: string; now: () => number; mine: { id: number; prompt: string; answer: string | null }[]; done: number;
+  send: (id: number, text: string, help?: boolean) => void;
+}) {
   const [text, setText] = useState("");
   const next = mine.find((q) => q.answer === null);
   const idx = next ? mine.indexOf(next) : -1;
@@ -392,12 +421,12 @@ function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now
 
   if (s.players[me].audience) return <Note big="Answers are being written" small="You'll vote on them in a moment." />;
   if (!next) {
-    const waiting = contestants(s).length - r.done.length;
+    const waiting = contestants(s).length - done;
     return <Note big="All done!" small={waiting > 0 ? `Waiting on ${waiting} more ${noun(s, waiting)}.` : undefined} />;
   }
   const submit = () => {
     if (!text.trim()) return;
-    act({ type: "answer", matchupId: next.id, text });
+    send(next.id, text);
   };
   return (
     <form className="card stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
@@ -412,7 +441,7 @@ function Answering({ s, me, act, now }: { s: GameView; me: string; act: Act; now
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
       <div className="char-count">{ANSWER_MAX - text.length}</div>
       <button className="btn go" type="submit" disabled={!text.trim()}>SEND</button>
-      <button className="btn help-btn" type="button" onClick={() => act({ type: "answer", matchupId: next.id, text: "", help: true })}>
+      <button className="btn help-btn" type="button" onClick={() => send(next.id, "", true)}>
         HELP ME! <small>half points</small>
       </button>
     </form>
@@ -466,7 +495,7 @@ function Revealed({ s, m }: { s: GameView; m: MatchupView }) {
 function MyScore({ s, me, final = false }: { s: GameView; me: string; final?: boolean }) {
   const list = ranked(contestants(s));
   const mine = list.find((p) => p.id === me);
-  const gained = final ? 0 : s.round?.gained[me] ?? 0;
+  const gained = final ? 0 : (s.stage ?? s.round)?.gained[me] ?? 0;
   if (!mine) return <Note big={final ? "Game over!" : "Scores are up!"} small="You'll play next game." />;
   return (
     <div className="card stack center pop-soft">
@@ -518,7 +547,7 @@ function FinalVoting({ s, act, now }: { s: GameView; act: Act; now: () => number
   return (
     <div className="stack">
       <div className="card stack">
-        <div className="prompt-top"><span className="pill">Pick your {want} favorites</span><Clock s={s} now={now} /></div>
+        <div className="prompt-top"><span className="pill">{want === 1 ? "Pick your favorite" : `Pick your ${want} favorites`}</span><Clock s={s} now={now} /></div>
         <div className="prompt-text small"><PromptText text={f.prompt} /></div>
       </div>
       {f.entries.map((e) => (
@@ -531,7 +560,7 @@ function FinalVoting({ s, act, now }: { s: GameView; act: Act; now: () => number
       ))}
       <div className="sticky-send">
         <button className="btn go" disabled={picked.length !== want} onClick={() => act({ type: "finalVote", keys: picked })}>
-          {picked.length === want ? "SEND VOTES" : `PICK ${want - picked.length} MORE`}
+          {picked.length === want ? (want === 1 ? "SEND VOTE" : "SEND VOTES") : want === 1 ? "PICK ONE" : `PICK ${want - picked.length} MORE`}
         </button>
       </div>
     </div>
@@ -582,12 +611,12 @@ const noun = (s: GameView, n: number) => (s.settings.teamMode ? (n === 1 ? "team
 /** The host's controls during the game: move on, or end it. */
 function HostBar({ s, act }: { s: GameView; act: Act }) {
   const next =
-    s.phase === "answer" || s.phase === "finalAnswer" ? "END ANSWERING NOW" :
-    s.phase === "vote" || s.phase === "finalVote" ? "CLOSE VOTING NOW" :
-    s.phase === "reveal" || s.phase === "finalReveal" ? "NEXT" :
-    s.phase === "scores" ? (s.round?.n === 1 ? "START ROUND 2" : "ON TO THE FINAL") :
+    s.phase === "answer" || s.phase === "finalAnswer" || s.phase === "stageAnswer" ? "END ANSWERING NOW" :
+    s.phase === "vote" || s.phase === "finalVote" || s.phase === "stageVote" ? "CLOSE VOTING NOW" :
+    s.phase === "reveal" || s.phase === "finalReveal" || s.phase === "stageReveal" ? "NEXT" :
+    s.phase === "scores" ? ((s.stage ?? s.round)?.n === 1 ? "START ROUND 2" : "ON TO THE FINAL") :
     s.phase === "gameOver" ? "PLAY AGAIN" : null;
-  const confirmFirst = s.phase === "answer" || s.phase === "vote" || s.phase === "finalAnswer" || s.phase === "finalVote";
+  const confirmFirst = ["answer", "vote", "finalAnswer", "finalVote", "stageAnswer", "stageVote"].includes(s.phase);
   return (
     <div className="host-bar" style={{ marginTop: confirmFirst ? 60 : 26 }}>
       {next && !confirmFirst && <button className="btn go" onClick={() => act({ type: "next" })}>{next}</button>}
@@ -602,6 +631,133 @@ function HostBar({ s, act }: { s: GameView; act: Act }) {
       )}
     </div>
   );
+}
+
+// ------------------------------------------------------------------ stage show
+
+function StageLobby({ s, me, act }: { s: GameView; me: string; act: Act }) {
+  const amHost = isHost(s, me);
+  const meP = s.players[me];
+  const onStage = contestants(s);
+  const [name, setName] = useState("");
+  const [asking, setAsking] = useState(false);
+
+  const self = !meP.audience ? (
+    <div className="card you-card stack pop-soft">
+      <div className="big">You're playing!</div>
+      <div className="waiting">Watch the TV. The game starts soon.</div>
+    </div>
+  ) : meP.volunteer ? (
+    <div className="card you-card stack pop-soft">
+      <div className="big">You're on the list!</div>
+      <div className="waiting">The host picks who plays.</div>
+      <button className="link-btn" onClick={() => act({ type: "unvolunteer" })}>Never mind</button>
+    </div>
+  ) : asking ? (
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (name.trim()) act({ type: "volunteer", name }); }}>
+      <label className="field">YOUR NAME
+        <input maxLength={NAME_MAX} value={name} autoFocus autoComplete="off" onChange={(e) => setName(e.target.value)} />
+      </label>
+      <button className="btn go" type="submit" disabled={!name.trim()}>COUNT ME IN</button>
+      <button className="link-btn" type="button" onClick={() => setAsking(false)}>Never mind</button>
+    </form>
+  ) : (
+    <div className="card you-card stack">
+      <div className="big">You're in!</div>
+      <div className="waiting">You'll vote on the answers. Watch the TV.</div>
+      {!amHost && <button className="btn quiet" onClick={() => setAsking(true)}>I WANT TO PLAY</button>}
+    </div>
+  );
+  if (!amHost) return self;
+
+  const volunteers = Object.values(s.players).filter((p) => p.audience && p.volunteer).sort((a, b) => a.joinedAt - b.joinedAt);
+  const ok = onStage.length >= STAGE_MIN && onStage.length <= STAGE_MAX;
+  return (
+    <div className="stack">
+      <div className="card stack center">
+        <div className="big" style={{ fontFamily: "var(--display)", fontSize: 30 }}>You're the host</div>
+        <div className="waiting">{s.audienceCount} in the audience</div>
+        <button className="btn go" disabled={!ok} onClick={() => act({ type: "start" })}>
+          {onStage.length < STAGE_MIN ? `PICK ${STAGE_MIN - onStage.length} MORE` : "START"}
+        </button>
+      </div>
+      <div className="card stack">
+        <div className="section-title">Playing ({onStage.length} of {STAGE_MAX})</div>
+        {onStage.length === 0 && <div className="waiting">Pick from the volunteers below.</div>}
+        {onStage.map((p) => (
+          <div key={p.id} className="person">
+            <span className={`sticker${p.connected ? "" : " offline"}`} style={{ background: p.color }}>{p.name}</span>
+            <span className="spacer" />
+            <button className="small-btn" onClick={() => act({ type: "pick", targetId: p.id, on: false })}>Take off</button>
+          </div>
+        ))}
+        <div className="section-title" style={{ marginTop: 14 }}>Want to play ({volunteers.length})</div>
+        {volunteers.length === 0 && <div className="waiting">Anyone can tap "I want to play" on their phone.</div>}
+        {volunteers.map((p) => (
+          <div key={p.id} className="person">
+            <span className={`sticker${p.connected ? "" : " offline"}`} style={{ background: p.color }}>{p.name}</span>
+            <span className="spacer" />
+            <button className="small-btn" disabled={onStage.length >= STAGE_MAX} onClick={() => act({ type: "pick", targetId: p.id, on: true })}>Pick</button>
+          </div>
+        ))}
+        {!meP.volunteer && meP.audience && (
+          <button className="link-btn" onClick={() => setAsking(true)}>Add myself</button>
+        )}
+      </div>
+      {asking && self}
+      <SettingsCard s={s} act={act} />
+    </div>
+  );
+}
+
+const LETTERS = ["A", "B", "C", "D"];
+
+function StageVoting({ s, act, now }: { s: GameView; act: Act; now: () => number }) {
+  const q = s.stage!.prompt!;
+  const me = q.answers.some((a) => a.mine);
+  if (me) return <Note big="Your answers are up!" small="The audience is voting." />;
+  if (!q.answers.length) return null;
+  if (q.myVote !== null) {
+    return (
+      <div className="card stack center pop-soft">
+        <div className="big-line">Voted!</div>
+        <div className="picked"><b>{LETTERS[q.myVote]}</b> {q.answers[q.myVote].text}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="stack">
+      <div className="card stack">
+        <div className="prompt-top"><span className="pill">Pick the funniest</span><Clock s={s} now={now} /></div>
+        <div className="prompt-text small"><PromptText text={q.prompt} /></div>
+      </div>
+      {q.answers.map((a) => (
+        <button key={a.key} className={`btn answer-btn letter-btn c${a.key}`} onClick={() => act({ type: "stageVote", key: a.key })}>
+          <span className="letter">{LETTERS[a.key]}</span>{a.text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function StageResult({ s }: { s: GameView }) {
+  const q = s.stage!.prompt;
+  if (!q) return null;
+  const mine = q.answers.find((a) => a.mine);
+  const top = Math.max(...q.answers.map((a) => a.votes ?? 0));
+  if (mine) {
+    return (
+      <div className="card stack center pop-soft">
+        <div className="big-line">{q.sweep === mine.key ? "LANDSLIDE!" : (mine.votes ?? 0) === top && top > 0 ? "The crowd loved it!" : "So close!"}</div>
+        <div className="points">+{mine.points ?? 0}</div>
+      </div>
+    );
+  }
+  if (q.myVote !== null) {
+    const won = (q.answers[q.myVote].votes ?? 0) === top && top > 0;
+    return <Note big={won ? "Your pick won!" : "Your pick lost!"} />;
+  }
+  return <Note big="Watch the TV!" />;
 }
 
 createRoot(document.getElementById("root")!).render(<PhoneApp />);

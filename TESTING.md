@@ -57,3 +57,13 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 
 Tell Claude what you noted, with screenshots if you can. Useful details: which phone,
 what screen, what you expected.
+
+## Stage show (optional, any number of phones)
+
+- [ ] Host joins first, then **Settings → Game → Stage show**. The TV shows a big QR code.
+- [ ] Other phones scan: **no name needed**, one tap and they're in. The TV counts the audience.
+- [ ] Two phones tap **I WANT TO PLAY** and enter names; the host taps **Pick** for each, then **START**.
+- [ ] The two players answer 3 prompts each; everyone else waits, then votes **A/B** on each.
+- [ ] Reveal shows percentages, who wrote what and points; a 90%+ win is a **LANDSLIDE!**
+- [ ] The small QR in the corner stays up all game: a late phone can scan and vote right away.
+- [ ] Final: the audience picks one favorite; winner screen.

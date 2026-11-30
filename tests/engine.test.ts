@@ -489,3 +489,128 @@ describe("final answer count", () => {
     expect(HELP_ANSWERS).toContain(s.final!.entries[ids(3)[1]].answers[0]);
   });
 });
+
+// ------------------------------------------------------------ stage show
+
+import { stageVoters } from "../shared/engine";
+
+describe("stage show", () => {
+  const heads = Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, text: `Head prompt ${i}`, round: "1" as const, tier: "all" as const }));
+  const threes = [{ id: "t1", text: "Three things in a sock drawer", round: "final" as const, tier: "all" as const }];
+
+  /** Host + 20 nameless audience phones; two volunteer and get picked. */
+  function stageLobby() {
+    let s = createGame("TEST", 9);
+    s = join(s, "host0001", "Emcee");
+    s = act(s, { type: "settings", playerId: "host0001", patch: { mode: "stage", approval: false } });
+    for (let i = 0; i < 20; i++) s = act(s, { type: "join", playerId: `crowd${String(i).padStart(3, "0")}`, name: "" });
+    s = act(s, { type: "volunteer", playerId: "crowd000", name: "Aunt Jo" });
+    s = act(s, { type: "volunteer", playerId: "crowd001", name: "Cousin Max" });
+    return s;
+  }
+  const deck = () => buildDeck([...heads, ...threes], 3, "all", Math.random);
+
+  it("lets the audience join with no name, volunteer, and be picked", () => {
+    let s = stageLobby();
+    expect(s.players.host0001.audience).toBe(true);
+    expect(s.players.crowd005.anon).toBe(true);
+    expect(s.players.crowd005.name).toBe("");
+    // Nameless joins only work in a stage show.
+    let party = join(createGame("TEST", 1), "host0001");
+    expect(reduce(party, { type: "join", playerId: "nobody01", name: "" }, clock).error).toMatch(/name/);
+    // Anonymous people can't be picked; volunteers can.
+    expect(reduce(s, { type: "pick", playerId: "host0001", targetId: "crowd005", on: true }, clock).error).toMatch(/want to play/);
+    expect(reduce(s, { type: "start", playerId: "host0001", deck: deck() }, clock).error).toMatch(/Pick 2 to 4/);
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd000", on: true });
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd001", on: true });
+    expect(contestants(s).map((p) => p.name)).toEqual(["Aunt Jo", "Cousin Max"]);
+    expect(stageVoters(s)).toHaveLength(19);
+  });
+
+  it("sends audience phones only the people they need", () => {
+    let s = stageLobby();
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd000", on: true });
+    const v = viewFor(s, "crowd010");
+    expect(Object.keys(v.players).sort()).toEqual(["crowd000", "crowd010", "host0001"]);
+    expect(v.audienceCount).toBe(20);
+    // The host and the TV also see who volunteered.
+    expect(Object.keys(viewFor(s, "tv").players)).toContain("crowd001");
+    expect(Object.keys(viewFor(s, "host0001").players)).toContain("crowd001");
+  });
+
+  it("plays a whole show: 3 prompts a round, audience votes, double round 2, final, winner", () => {
+    let s = stageLobby();
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd000", on: true });
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd001", on: true });
+    s = act(s, { type: "start", playerId: "host0001", deck: deck() });
+    expect(s.phase).toBe("stageAnswer");
+    expect(s.stage!.prompts).toHaveLength(3);
+    expect(viewFor(s, "crowd000").stage!.mine).toHaveLength(3);
+    expect(viewFor(s, "crowd010").stage!.mine).toHaveLength(0);
+    // The audience can't answer; contestants answer all three.
+    expect(reduce(s, { type: "stageAnswer", playerId: "crowd010", promptId: 0, text: "hi" }, clock).error).toBeTruthy();
+    const answerRound = (st: GameState) => {
+      for (const q of st.stage!.prompts) for (const id of ["crowd000", "crowd001"]) st = act(st, { type: "stageAnswer", playerId: id, promptId: q.id, text: `${id} says ${q.id}` });
+      return st;
+    };
+    s = answerRound(s);
+    expect(s.phase).toBe("answersIn");
+    s = act(s, { type: "tick" }, 3000);
+    expect(s.phase).toBe("stageVote");
+    // Contestants don't vote; 18 of 19 audience votes for A is a landslide.
+    const v = viewFor(s, "crowd010").stage!.prompt!;
+    expect(v.answers).toHaveLength(2);
+    expect(v.answers.every((a) => a.author === null)).toBe(true);
+    expect(reduce(s, { type: "stageVote", playerId: "crowd000", key: 0 }, clock).error).toBeTruthy();
+    const voters = stageVoters(s);
+    voters.forEach((id, i) => { s = act(s, { type: "stageVote", playerId: id, key: i === 0 ? 1 : 0 }); });
+    expect(s.phase).toBe("stageReveal");
+    const q0 = s.stage!.prompts[0];
+    const a = q0.order[0];
+    expect(q0.result!.counts[a]).toBe(18);
+    expect(q0.result!.sweep).toBe(a);
+    expect(q0.result!.points[a]).toBe(Math.round((18 / 19) * 1000) + 250);
+    // Let the other prompts run out with no votes, to the scores, then round 2 (double).
+    for (let i = 0; i < 20 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
+    s = act(s, { type: "tick" }, 13_000);
+    expect(s.phase).toBe("stageAnswer");
+    expect(s.stage!.n).toBe(2);
+    expect(s.stage!.mult).toBe(2);
+    s = answerRound(s);
+    for (let i = 0; i < 20 && s.phase !== "scores"; i++) s = act(s, { type: "tick" }, 60_000);
+    s = act(s, { type: "next", playerId: "host0001" });
+    expect(s.phase).toBe("finalAnswer");
+    expect(s.final!.count).toBe(3);
+    for (const id of ["crowd000", "crowd001"]) s = act(s, { type: "finalAnswer", playerId: id, answers: ["x", "y", "z"] });
+    expect(s.phase).toBe("finalVote");
+    // The audience picks one favorite; the final is split by share of 3000.
+    expect(viewFor(s, "crowd010").final!.myVoteCount).toBe(1);
+    expect(viewFor(s, "crowd000").final!.myVoteCount).toBe(0);
+    expect(viewFor(s, "tv").final!.voters).toEqual([]);
+    for (const id of stageVoters(s)) s = act(s, { type: "finalVote", playerId: id, keys: [0] });
+    expect(s.phase).toBe("finalReveal");
+    const winner = s.final!.order[0];
+    expect(s.final!.result![winner].points).toBe(3000);
+    s = act(s, { type: "tick" }, 13_000);
+    expect(s.phase).toBe("gameOver");
+    // Play again keeps the same two on stage.
+    s = act(s, { type: "next", playerId: "host0001" });
+    expect(contestants(s)).toHaveLength(2);
+    expect(s.players.crowd010.audience).toBe(true);
+  });
+
+  it("holds stage answers for the host to check", () => {
+    let s = stageLobby();
+    s = act(s, { type: "settings", playerId: "host0001", patch: { approval: true } });
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd000", on: true });
+    s = act(s, { type: "pick", playerId: "host0001", targetId: "crowd001", on: true });
+    s = act(s, { type: "start", playerId: "host0001", deck: deck() });
+    for (const q of s.stage!.prompts) for (const id of ["crowd000", "crowd001"]) s = act(s, { type: "stageAnswer", playerId: id, promptId: q.id, text: "an answer" });
+    expect(s.phase).toBe("approving");
+    const items = pendingReview(s);
+    expect(items).toHaveLength(6);
+    s = act(s, { type: "replace", playerId: "host0001", key: items[0].key });
+    s = act(s, { type: "approve", playerId: "host0001", keys: items.slice(1).map((i) => i.key) });
+    expect(s.phase).toBe("answersIn");
+  });
+});

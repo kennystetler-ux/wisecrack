@@ -2,7 +2,8 @@
 import {
   ANSWER_MAX, ANSWERS_IN_MS, BIG_GAME, DEFAULT_SETTINGS, FINAL_ANSWER_MAX, FINAL_ANSWERS, FINAL_REVEAL_MS, FINAL_VOTE_POINTS,
   FINAL_VOTES, MATCHUP_POINTS, MAX_PEOPLE, MIN_PLAYERS, NAME_MAX, PLAYER_COLORS, REVEAL_MS, SCORES_MS, SETTING_LIMITS,
-  SWEEP_BONUS, SWEEP_REVEAL_MS,
+  STAGE_FINAL_POINTS, STAGE_MAX, STAGE_MAX_PEOPLE, STAGE_MIN, STAGE_PROMPTS, STAGE_SWEEP_SHARE, SWEEP_BONUS, SWEEP_REVEAL_MS,
+  type StagePrompt, type StageView,
   type Action, type FinalView, type GameState, type GameView, type Matchup, type MatchupView, type Player, type ReviewItem,
   type RoundView, type Settings,
 } from "./types";
@@ -15,7 +16,7 @@ const FAMILY_FRIENDLY = "Let's keep it family-friendly. Try different words.";
 export function createGame(code: string, seed: number): GameState {
   return {
     code, seed, rng: 0, seq: 0, phase: "lobby", players: {}, hostId: null, settings: { ...DEFAULT_SETTINGS },
-    round: null, final: null, deadline: null, clockMs: null, deck: null,
+    round: null, stage: null, final: null, deadline: null, clockMs: null, deck: null,
   };
 }
 
@@ -29,6 +30,8 @@ export const contestants = (s: Pick<GameState, "players">): Player[] =>
 
 export const audience = (s: Pick<GameState, "players">): Player[] =>
   Object.values(s.players).filter((p) => p.audience).sort((a, b) => a.joinedAt - b.joinedAt);
+
+export const isStage = (s: Pick<GameState, "settings">) => s.settings.mode === "stage";
 
 /**
  * Who can run the game right now: the host, or while the host's phone is offline
@@ -149,6 +152,15 @@ export function pendingReview(s: GameState): ReviewItem[] {
       .sort((a, b) => a[1].at - b[1].at)
       .map(([id, e]) => ({ key: `f:${id}`, prompt: f.prompt, lines: e.answers, author: id }));
   }
+  if (s.stage && (s.phase === "stageAnswer" || s.phase === "approving")) {
+    const items: (ReviewItem & { at: number })[] = [];
+    for (const p of s.stage.prompts) {
+      for (const [id, a] of Object.entries(p.answers)) {
+        if (!a.ok) items.push({ key: `s${p.id}:${id}`, prompt: p.prompt, lines: [a.text], author: id, at: a.at });
+      }
+    }
+    return items.sort((a, b) => a.at - b.at).map(({ at: _at, ...item }) => item);
+  }
   const r = s.round;
   if (!r || (s.phase !== "answer" && s.phase !== "approving")) return [];
   const items: (ReviewItem & { at: number })[] = [];
@@ -161,6 +173,12 @@ export function pendingReview(s: GameState): ReviewItem[] {
 }
 
 function setOk(s: GameState, key: string) {
+  const sm = key.match(/^s(\d+):(.+)$/);
+  if (sm) {
+    const a = s.stage?.prompts.find((p) => p.id === Number(sm[1]))?.answers[sm[2]];
+    if (a) a.ok = true;
+    return;
+  }
   const mm = key.match(/^m(\d+):([01])$/);
   if (mm) {
     const a = s.round?.matchups.find((x) => x.id === Number(mm[1]))?.answers[Number(mm[2])];
@@ -242,7 +260,8 @@ function award(s: GameState, id: string, pts: number) {
   if (!pts) return;
   const p = s.players[id];
   if (p) p.score += pts;
-  s.round!.gained[id] = (s.round!.gained[id] ?? 0) + pts;
+  const gained = (s.stage ?? s.round)!.gained;
+  gained[id] = (gained[id] ?? 0) + pts;
 }
 
 /** Big games: matchups that weren't on the TV score half points for each answer, no vote. */
@@ -267,9 +286,11 @@ function finishRound(s: GameState, now: number) {
 // ------------------------------------------------------------ the final round
 
 /** How many votes someone gets in the final: 3, or fewer if there aren't 3 other entries. */
-export const finalVoteCount = (s: Pick<GameState, "final">, voter: string): number => {
+export const finalVoteCount = (s: Pick<GameState, "final" | "settings" | "players">, voter: string): number => {
   const f = s.final;
   if (!f) return 0;
+  // Stage shows: the audience picks one favorite; contestants don't vote.
+  if (isStage(s)) return s.players[voter]?.audience && f.order.length > 0 ? 1 : 0;
   return Math.min(FINAL_VOTES, f.order.filter((id) => id !== voter).length);
 };
 const finalVoters = (s: GameState) => Object.keys(s.players).filter((id) => finalVoteCount(s, id) > 0);
@@ -298,8 +319,11 @@ function decideFinal(s: GameState, now: number) {
   const result: Record<string, { votes: number; points: number }> = {};
   for (const id of f.order) result[id] = { votes: 0, points: 0 };
   for (const picks of Object.values(f.votes)) for (const id of picks) if (result[id]) result[id].votes++;
+  const total = Object.values(result).reduce((n, r) => n + r.votes, 0);
   for (const [id, r] of Object.entries(result)) {
-    r.points = r.votes * FINAL_VOTE_POINTS * (f.entries[id].help ? 0.5 : 1);
+    // Stage shows split a fixed prize by vote share (a big crowd would swamp per-vote points).
+    const base = isStage(s) ? (total ? Math.round((r.votes / total) * STAGE_FINAL_POINTS) : 0) : r.votes * FINAL_VOTE_POINTS;
+    r.points = Math.round(base * (f.entries[id].help ? 0.5 : 1));
     if (s.players[id]) s.players[id].score += r.points;
   }
   f.result = result;
@@ -318,13 +342,21 @@ function advance(s: GameState, now: number) {
     case "answer":
       return endAnswers(s, now);
     case "answersIn":
-      return startMatchup(s, now);
+      return s.stage ? startStagePrompt(s, now) : startMatchup(s, now);
+    case "stageAnswer":
+      return checkThenGo(s, now);
+    case "stageVote":
+      return decideStage(s, now);
+    case "stageReveal":
+      s.stage!.current++;
+      return startStagePrompt(s, now);
     case "vote":
       return decide(s, currentMatchup(s)!, now);
     case "reveal":
       s.round!.current++;
       return startMatchup(s, now);
     case "scores":
+      if (s.stage) return s.stage.n === 1 ? startStageRound(s, 2, now) : startFinal(s, now);
       return s.round!.n === 1 ? startRound(s, 2, now) : startFinal(s, now);
     case "finalAnswer":
       return checkThenGo(s, now);
@@ -345,6 +377,12 @@ function settle(s: GameState, now: number) {
     const m = currentMatchup(s)!;
     const here = votersFor(s, m).filter((id) => s.players[id].connected);
     if (here.length > 0 && here.every((id) => m.votes[id] !== undefined)) decide(s, m, now);
+  } else if (s.phase === "stageAnswer" && contestants(s).every((p) => s.stage!.prompts.every((q) => q.answers[p.id]))) {
+    checkThenGo(s, now);
+  } else if (s.phase === "stageVote") {
+    const q = s.stage!.prompts[s.stage!.current];
+    const here = stageVoters(s).filter((id) => s.players[id].connected);
+    if (here.length > 0 && here.every((id) => q.votes[id] !== undefined)) decideStage(s, now);
   } else if (s.phase === "finalAnswer" && contestants(s).every((p) => s.final!.entries[p.id])) {
     checkThenGo(s, now);
   } else if (s.phase === "approving" && pendingReview(s).length === 0) {
@@ -358,27 +396,157 @@ function settle(s: GameState, now: number) {
 function backToLobby(s: GameState) {
   for (const p of Object.values(s.players)) {
     p.score = 0;
-    p.audience = false;
+    // Living room: everyone plays next game. Stage: the host's picks stay on stage.
+    if (!isStage(s)) p.audience = false;
   }
   s.phase = "lobby";
   s.round = null;
+  s.stage = null;
   s.final = null;
   s.deck = null;
   s.deadline = null;
   s.clockMs = null;
 }
 
+// ------------------------------------------------------------ the stage show
+
+/** Everyone who votes in a stage show: the audience (contestants don't vote). */
+export const stageVoters = (s: Pick<GameState, "players">): string[] =>
+  Object.values(s.players).filter((p) => p.audience).map((p) => p.id);
+
+/** Deals a stage round: every contestant answers the same STAGE_PROMPTS prompts. */
+function startStageRound(s: GameState, n: number, now: number) {
+  const prompts = ((n === 2 ? s.deck?.r2 : s.deck?.r1) ?? []).slice(0, STAGE_PROMPTS);
+  s.stage = {
+    n,
+    mult: n === 2 ? 2 : 1,
+    prompts: prompts.map((q, i): StagePrompt => ({
+      id: i, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), answers: {}, order: [], votes: {}, result: null,
+    })),
+    current: 0,
+    gained: {},
+  };
+  s.phase = "stageAnswer";
+  // Three prompts take a little longer than a living-room round's two.
+  setClock(s, now, s.settings.answerSecs * 1500);
+}
+
+/** Puts the next prompt up for the audience, or ends the round. */
+function startStagePrompt(s: GameState, now: number) {
+  const st = s.stage!;
+  const q = st.prompts[st.current];
+  if (!q) {
+    s.phase = "scores";
+    setClock(s, now, SCORES_MS);
+    return;
+  }
+  q.order = shuffle(s, Object.keys(q.answers));
+  if (q.order.length === 0) {
+    st.current++;
+    return startStagePrompt(s, now);
+  }
+  if (q.order.length < 2 || stageVoters(s).length === 0) return decideStage(s, now);
+  s.phase = "stageVote";
+  setClock(s, now, s.settings.voteSecs * 1000);
+}
+
+/** Share of the audience's votes x 1000 (x round multiplier), plus a bonus for a landslide. */
+function decideStage(s: GameState, now: number) {
+  const st = s.stage!;
+  const q = st.prompts[st.current];
+  const full = MATCHUP_POINTS * st.mult;
+  const counts: Record<string, number> = {};
+  for (const id of q.order) counts[id] = 0;
+  for (const id of Object.values(q.votes)) if (id in counts) counts[id]++;
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const points: Record<string, number> = {};
+  let sweep: string | null = null;
+  if (q.order.length === 1) {
+    points[q.order[0]] = full; // the only one who answered
+  } else {
+    for (const id of q.order) points[id] = total ? Math.round((counts[id] / total) * full) : 0;
+    const top = q.order.reduce((a, b) => (counts[b] > counts[a] ? b : a), q.order[0]);
+    if (total >= 2 && counts[top] / total >= STAGE_SWEEP_SHARE) {
+      sweep = top;
+      points[top] += SWEEP_BONUS * st.mult;
+    }
+  }
+  for (const id of q.order) {
+    if (q.answers[id]?.help) points[id] = Math.round(points[id] / 2);
+    award(s, id, points[id]);
+  }
+  q.result = { points, counts, total, sweep };
+  s.phase = "stageReveal";
+  setClock(s, now, sweep ? SWEEP_REVEAL_MS : REVEAL_MS);
+}
+
+function stageView(s: GameState, viewer: string): StageView {
+  const st = s.stage!;
+  const q = st.prompts[st.current];
+  const onTv = !!q && (s.phase === "stageVote" || s.phase === "stageReveal");
+  const decided = !!q?.result;
+  return {
+    n: st.n,
+    mult: st.mult,
+    current: st.current,
+    total: st.prompts.length,
+    prompt: onTv ? {
+      id: q.id,
+      prompt: q.prompt,
+      answers: q.order.map((id, key) => ({
+        key,
+        text: q.answers[id].text,
+        author: decided ? id : null,
+        mine: id === viewer,
+        votes: decided ? q.result!.counts[id] : null,
+        points: decided ? q.result!.points[id] : null,
+        help: decided ? !!q.answers[id].help : null,
+      })),
+      myVote: q.votes[viewer] !== undefined ? q.order.indexOf(q.votes[viewer]) : null,
+      voteCount: Object.keys(q.votes).length,
+      voterCount: stageVoters(s).length,
+      sweep: q.result?.sweep ? q.order.indexOf(q.result.sweep) : null,
+      total: q.result?.total ?? Object.keys(q.votes).length,
+    } : null,
+    mine: s.phase === "stageAnswer" && !s.players[viewer]?.audience
+      ? st.prompts.map((p) => ({ id: p.id, prompt: p.prompt, answer: p.answers[viewer]?.text ?? null }))
+      : [],
+    done: contestants(s).filter((p) => st.prompts.every((x) => x.answers[p.id])).map((p) => p.id),
+    gained: st.gained,
+  };
+}
+
+/**
+ * Stage shows send each screen only the people it needs: the contestants, the host,
+ * volunteers (for the host and the TV) and the viewer. Hundreds of nameless audience
+ * phones would otherwise make every update huge.
+ */
+function visiblePlayers(s: GameState, viewer: string): GameState["players"] {
+  if (!isStage(s)) return s.players;
+  const wide = viewer === "tv" || isHost(s, viewer);
+  const out: GameState["players"] = {};
+  for (const p of Object.values(s.players)) {
+    if (!p.audience || p.id === s.hostId || p.id === viewer || (wide && p.volunteer)) out[p.id] = p;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ what each screen sees
 
 export function viewFor(s: GameState, viewer: string): GameView {
-  const { seed: _seed, rng: _rng, deck: _deck, seen: _seen, round, final, ...rest } = s;
+  const { seed: _seed, rng: _rng, deck: _deck, seen: _seen, round, stage, final, ...rest } = s;
   const review = pendingReview(s);
+  const crowd = audience(s);
   return {
     ...rest,
+    players: visiblePlayers(s, viewer),
     round: round ? roundView(s, viewer) : null,
+    stage: stage ? stageView(s, viewer) : null,
     final: final ? finalView(s, viewer) : null,
     review: isHost(s, viewer) ? review : [],
     pending: review.length,
+    audienceCount: crowd.length,
+    audienceOnline: crowd.filter((p) => p.connected).length,
   };
 }
 
@@ -404,8 +572,10 @@ function finalView(s: GameState, viewer: string): FinalView {
     })),
     myVoteCount: finalVoteCount(s, viewer),
     myVotes: myPicks ? myPicks.map((id) => f.order.indexOf(id)) : null,
-    voted: voting ? Object.keys(f.votes) : [],
-    voters: voting ? finalVoters(s) : [],
+    voted: voting && !isStage(s) ? Object.keys(f.votes) : [],
+    voters: voting && !isStage(s) ? finalVoters(s) : [],
+    voteCount: Object.keys(f.votes).length,
+    voterCount: voting ? finalVoters(s).length : 0,
   };
 }
 
@@ -469,6 +639,14 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
   switch (action.type) {
     case "join": {
       const name = cleanName(action.name);
+      // Stage shows: once there's a host, the audience joins with no name at all.
+      if (!name && isStage(s) && s.hostId && !s.players[action.playerId]) {
+        if (Object.keys(s.players).length >= STAGE_MAX_PEOPLE) return fail("This room is full.");
+        s.players[action.playerId] = {
+          id: action.playerId, name: "", color: "#ffffff", joinedAt: now, connected: true, score: 0, audience: true, anon: true,
+        };
+        return done();
+      }
       if (!name) return fail("Type a name.");
       if (isBlocked(name)) return fail("Let's keep names family-friendly. Try another.");
       const me = s.players[action.playerId];
@@ -479,7 +657,7 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
         me.connected = true;
         return done();
       }
-      if (Object.keys(s.players).length >= MAX_PEOPLE) return fail("This room is full.");
+      if (Object.keys(s.players).length >= (isStage(s) ? STAGE_MAX_PEOPLE : MAX_PEOPLE)) return fail("This room is full.");
       const n = Object.keys(s.players).length;
       s.players[action.playerId] = {
         id: action.playerId,
@@ -488,7 +666,8 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
         joinedAt: now,
         connected: true,
         score: 0,
-        audience: s.phase !== "lobby",
+        // Stage shows: everyone starts in the audience; the host picks who plays.
+        audience: s.phase !== "lobby" || (isStage(s) && !!s.hostId),
       };
       if (!s.hostId && s.phase === "lobby") s.hostId = action.playerId;
       return done();
@@ -515,6 +694,15 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (p.tier === "all" || p.tier === "10+") next.tier = p.tier;
       if (typeof p.approval === "boolean") next.approval = p.approval;
       if (typeof p.teamMode === "boolean") next.teamMode = p.teamMode;
+      if ((p.mode === "party" || p.mode === "stage") && p.mode !== s.settings.mode) {
+        next.mode = p.mode;
+        // To a stage show: everyone (the host too) starts in the audience. Back to the
+        // living room: everyone with a name plays.
+        for (const pl of Object.values(s.players)) {
+          pl.audience = p.mode === "stage" ? true : !!pl.anon;
+          pl.volunteer = false;
+        }
+      }
       s.settings = next;
       return done();
     }
@@ -532,13 +720,16 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
     case "start": {
       if (!isHost(s, action.playerId)) return fail("Only the host can start the game.");
       if (s.phase !== "lobby") return fail("The game has already started.");
-      if (contestants(s).length < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
+      const onStage = contestants(s).length;
+      if (isStage(s) && (onStage < STAGE_MIN || onStage > STAGE_MAX)) return fail(`Pick ${STAGE_MIN} to ${STAGE_MAX} people to play.`);
+      if (!isStage(s) && onStage < MIN_PLAYERS) return fail(`You need at least ${MIN_PLAYERS} players.`);
       if (!action.deck || action.deck.r1.length === 0) return fail("The prompt bank is empty. Add prompts at /admin.");
       s.deck = action.deck;
       const ids = [...action.deck.r1, ...action.deck.r2, ...action.deck.final].map((q) => q.id);
       s.seen = Array.from(new Set([...(s.seen ?? []), ...ids])).slice(-600);
       for (const p of Object.values(s.players)) p.score = 0;
-      startRound(s, 1, now);
+      if (isStage(s)) startStageRound(s, 1, now);
+      else startRound(s, 1, now);
       return done();
     }
 
@@ -618,6 +809,15 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
         m.answers[side] = { text: pick(s, HELP_ANSWERS, other ? [other, a.text] : [a.text]), at: a.at, ok: true };
         return done();
       }
+      const sm = key.match(/^s(\d+):(.+)$/);
+      if (sm && s.stage) {
+        const q = s.stage.prompts.find((x) => x.id === Number(sm[1]));
+        const a = q?.answers[sm[2]];
+        if (!q || !a || a.ok) return fail("That answer was already checked.");
+        const others = Object.values(q.answers).map((x) => x.text);
+        q.answers[sm[2]] = { text: pick(s, HELP_ANSWERS, others), at: a.at, ok: true };
+        return done();
+      }
       const fm = key.match(/^f:(.+)$/);
       const e = fm && s.final ? s.final.entries[fm[1]] : undefined;
       if (!e || e.ok) return fail("That answer was already checked.");
@@ -653,6 +853,76 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (picks.length !== want || picks.some((id) => !id)) return fail(`Pick ${want} answers.`);
       if (picks.includes(action.playerId)) return fail("You can't vote for your own answers.");
       f.votes[action.playerId] = picks;
+      return done();
+    }
+
+    case "volunteer": {
+      const me = s.players[action.playerId];
+      if (!isStage(s) || !me || !me.audience) return fail("Only the audience can volunteer.");
+      if (s.phase !== "lobby") return fail("You can volunteer before the next game starts.");
+      const name = cleanName(String(action.name ?? ""));
+      if (!name) return fail("Type your name.");
+      if (isBlocked(name)) return fail("Let's keep names family-friendly. Try another.");
+      const clash = findByName(s, name);
+      if (clash && clash.id !== me.id) return fail(`Someone is already called ${clash.name}. Try another name.`);
+      me.name = name;
+      me.anon = false;
+      me.volunteer = true;
+      if (me.color === "#ffffff") me.color = PLAYER_COLORS[Object.values(s.players).filter((p) => !p.anon).length % PLAYER_COLORS.length];
+      return done();
+    }
+
+    case "unvolunteer": {
+      const me = s.players[action.playerId];
+      if (!me?.volunteer || !me.audience) return { state: prev };
+      me.volunteer = false;
+      return done();
+    }
+
+    case "pick": {
+      if (!isHost(s, action.playerId)) return fail("Only the host picks who plays.");
+      if (s.phase !== "lobby") return fail("You can only pick players before the game starts.");
+      const t = s.players[action.targetId];
+      if (!t || t.anon) return fail("They need to tap \"I want to play\" first.");
+      if (action.on) {
+        if (!t.audience) return { state: prev };
+        if (contestants(s).length >= STAGE_MAX) return fail(`Up to ${STAGE_MAX} people can play.`);
+        t.audience = false;
+        t.volunteer = false;
+      } else {
+        if (t.audience) return { state: prev };
+        t.audience = true;
+      }
+      return done();
+    }
+
+    case "stageAnswer": {
+      if (s.phase !== "stageAnswer" || !s.stage) return fail("Answering is over.");
+      const me = s.players[action.playerId];
+      if (!me || me.audience) return fail("You're in the audience.");
+      const q = s.stage.prompts.find((x) => x.id === action.promptId);
+      if (!q) return fail("That isn't one of your prompts.");
+      if (q.answers[me.id]) return fail("You already answered that one.");
+      if (action.help) {
+        q.answers[me.id] = { text: pick(s, HELP_ANSWERS, Object.values(q.answers).map((a) => a.text)), at: now, help: true, ok: true };
+        return done();
+      }
+      const text = cleanAnswer(String(action.text ?? ""));
+      if (!text) return fail("Type an answer first.");
+      if (isBlocked(text)) return fail(FAMILY_FRIENDLY);
+      q.answers[me.id] = { text, at: now, ok: preApproved(s, me.id) };
+      return done();
+    }
+
+    case "stageVote": {
+      if (s.phase !== "stageVote" || !s.stage) return fail("Voting is closed.");
+      const me = s.players[action.playerId];
+      if (!me?.audience) return fail("The audience votes on this one.");
+      const q = s.stage.prompts[s.stage.current];
+      if (q.votes[me.id] !== undefined) return fail("You already voted.");
+      const pickId = q.order[action.key];
+      if (!pickId) return fail("Pick an answer.");
+      q.votes[me.id] = pickId;
       return done();
     }
 

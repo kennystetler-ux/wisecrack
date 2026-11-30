@@ -11,11 +11,19 @@ export interface Player {
   score: number;
   /** Joined after the game started: votes, doesn't answer. Becomes a player next game. */
   audience: boolean;
+  /** Stage show: joined with one tap and no name. Never shown on the TV. */
+  anon?: boolean;
+  /** Stage show: asked to play ("I want to play"); the host picks from these. */
+  volunteer?: boolean;
 }
+
+/** "party": everyone plays (living room). "stage": 2-4 contestants, the audience votes. */
+export type Mode = "party" | "stage";
 
 export type Tier = "all" | "10+";
 
 export interface Settings {
+  mode: Mode;
   /** Seconds to write answers. */
   answerSecs: number;
   /** Seconds to vote on each matchup. */
@@ -31,6 +39,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  mode: "party",
   answerSecs: 90,
   voteSecs: 20,
   tier: "all",
@@ -50,6 +59,17 @@ export const BIG_GAME = 12;
 export const MIN_PLAYERS = 3;
 /** Players plus audience; a safety limit, not a game rule. */
 export const MAX_PEOPLE = 100;
+/** A stage show's crowd limit (one room). */
+export const STAGE_MAX_PEOPLE = 500;
+/** Contestants on stage. */
+export const STAGE_MIN = 2;
+export const STAGE_MAX = 4;
+/** Prompts per stage round; every contestant answers each one. */
+export const STAGE_PROMPTS = 3;
+/** A stage answer with this share of the votes (and at least 2 votes) gets the sweep bonus. */
+export const STAGE_SWEEP_SHARE = 0.9;
+/** The stage final is worth this much (split by vote share). */
+export const STAGE_FINAL_POINTS = 3000;
 export const NAME_MAX = 14;
 export const ANSWER_MAX = 60;
 
@@ -146,6 +166,12 @@ export type Phase =
   | "reveal"
   /** The scoreboard after a round. */
   | "scores"
+  /** Stage show: the contestants answer this round's prompts. */
+  | "stageAnswer"
+  /** Stage show: the audience picks one answer to a prompt. */
+  | "stageVote"
+  /** Stage show: vote shares, who wrote what, points. */
+  | "stageReveal"
   /** Final round: everyone answers the same prompt three times. */
   | "finalAnswer"
   /** Everyone spreads their votes across the final entries. */
@@ -179,6 +205,28 @@ export interface FinalRound {
   result: Record<string, { votes: number; points: number }> | null;
 }
 
+/** Stage show: one prompt every contestant answers. */
+export interface StagePrompt {
+  id: number;
+  promptId: string;
+  prompt: string;
+  /** Contestant id -> their answer. */
+  answers: Record<string, Answer>;
+  /** Contestants in the order the TV labels them A, B, C, D. Set when voting starts. */
+  order: string[];
+  /** Voter id -> the contestant they picked. */
+  votes: Record<string, string>;
+  result: { points: Record<string, number>; counts: Record<string, number>; total: number; sweep: string | null } | null;
+}
+
+export interface StageRound {
+  n: number;
+  mult: number;
+  prompts: StagePrompt[];
+  current: number;
+  gained: Record<string, number>;
+}
+
 export interface GameState {
   code: string;
   seed: number;
@@ -192,6 +240,8 @@ export interface GameState {
   hostId: string | null;
   settings: Settings;
   round: Round | null;
+  /** Stage show rounds (instead of `round`). */
+  stage: StageRound | null;
   final: FinalRound | null;
   /** When the current phase ends by itself (server time), or null. */
   deadline: number | null;
@@ -282,11 +332,44 @@ export interface FinalView {
   voted: string[];
   /** Everyone who may vote. */
   voters: string[];
+  /** How many have voted, and may vote (stage shows send counts, not names). */
+  voteCount: number;
+  voterCount: number;
 }
 
-export type GameView = Omit<GameState, "seed" | "rng" | "round" | "deck" | "final" | "seen"> & {
+export interface StageAnswerView {
+  /** 0-3: A-D on the TV. */
+  key: number;
+  text: string;
+  /** Who wrote it: only after the reveal. */
+  author: string | null;
+  mine: boolean;
+  votes: number | null;
+  points: number | null;
+  help: boolean | null;
+}
+
+export interface StageView {
+  n: number;
+  mult: number;
+  current: number;
+  total: number;
+  /** The prompt on the TV (voting or revealed). */
+  prompt: { id: number; prompt: string; answers: StageAnswerView[]; myVote: number | null; voteCount: number; voterCount: number; sweep: number | null; total: number } | null;
+  /** The viewer's prompts while contestants answer. */
+  mine: { id: number; prompt: string; answer: string | null }[];
+  /** Contestants who've answered everything. */
+  done: string[];
+  gained: Record<string, number>;
+}
+
+export type GameView = Omit<GameState, "seed" | "rng" | "round" | "stage" | "deck" | "final" | "seen"> & {
   round: RoundView | null;
+  stage: StageView | null;
   final: FinalView | null;
+  /** Stage show: people in the audience, and how many are connected. */
+  audienceCount: number;
+  audienceOnline: number;
   /** Answers waiting for the host's OK (only the host sees them). */
   review: ReviewItem[];
   /** How many answers are waiting, for everyone. */
@@ -310,6 +393,13 @@ export type Action =
   | { type: "approve"; playerId: string; keys: string[] }
   /** Host: swap an answer (or one line of a final entry) for a silly safe one. */
   | { type: "replace"; playerId: string; key: string; line?: number }
+  /** Stage show audience: "I want to play" (with a name), or take it back. */
+  | { type: "volunteer"; playerId: string; name: string }
+  | { type: "unvolunteer"; playerId: string }
+  /** Stage show host: put someone on stage, or take them off. */
+  | { type: "pick"; playerId: string; targetId: string; on: boolean }
+  | { type: "stageAnswer"; playerId: string; promptId: number; text: string; help?: boolean }
+  | { type: "stageVote"; playerId: string; key: number }
   /** Host, in the lobby: move someone between playing and watching. */
   | { type: "setAudience"; playerId: string; targetId: string; audience: boolean }
   | { type: "finalVote"; playerId: string; keys: number[] }

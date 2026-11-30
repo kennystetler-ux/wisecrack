@@ -1,10 +1,10 @@
 // Cloudflare Worker: routes requests and hosts one Durable Object per game room.
 import { DurableObject } from "cloudflare:workers";
-import { contestants, createGame, findByName, nextDeadline, reduce, viewFor } from "../shared/engine";
+import { contestants, createGame, findByName, isStage, nextDeadline, reduce, viewFor } from "../shared/engine";
 import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
-import type { Action, GameState } from "../shared/types";
+import { STAGE_PROMPTS, type Action, type GameState } from "../shared/types";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -20,6 +20,13 @@ const IDLE_CLEANUP_MS = 2 * 60 * 60 * 1000;
 const MAX_MESSAGE_BYTES = 16 * 1024;
 /** Who is online is rebuilt from the open sockets whenever the room wakes, so these changes aren't saved. */
 const UNSAVED = new Set<Action["type"]>(["connect", "disconnect"]);
+/**
+ * Stage shows: crowd actions (audience joins, votes, connects) update the acting phone at
+ * once, but the save and the update to every other screen wait up to this long, so a
+ * room of hundreds re-sends the game about once a second instead of once per tap.
+ */
+const CROWD_FLUSH_MS = 1000;
+const CROWD_ACTIONS = new Set<Action["type"]>(["join", "connect", "disconnect", "stageVote", "finalVote"]);
 /** Close codes 4000-4998 tell a screen to stop reconnecting. */
 const CLOSE_ROOM_GONE = 4004;
 
@@ -47,6 +54,9 @@ export class Room extends DurableObject<Env> {
   private lastActivity = Date.now();
   /** The alarm time currently set in storage, so an unchanged alarm isn't written again. */
   private alarmAt: number | null = null;
+  /** A batched save and broadcast is waiting (stage-show crowd actions). */
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private dirty = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -88,7 +98,13 @@ export class Room extends DurableObject<Env> {
 
   async info() {
     if (!this.game) return { exists: false as const };
-    return { exists: true as const, phase: this.game.phase, teamMode: this.game.settings.teamMode };
+    return {
+      exists: true as const,
+      phase: this.game.phase,
+      teamMode: this.game.settings.teamMode,
+      // Stage shows with a host: the audience joins without a name.
+      quickJoin: this.game.settings.mode === "stage" && !!this.game.hostId,
+    };
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -143,7 +159,8 @@ export class Room extends DurableObject<Env> {
         // Rejoining by name (a new browser, cleared storage): hand this phone the old seat,
         // score and all. In the lobby only an offline seat can be taken, so two kids who
         // type the same name don't swap places; once the game is on, a name means that seat.
-        const seat = findByName(this.game, msg.name);
+        // (A blank name is a stage-show audience member joining: never a seat takeover.)
+        const seat = msg.name.trim() ? findByName(this.game, msg.name) : undefined;
         if (seat && seat.id !== att.playerId && (!seat.connected || this.game.phase !== "lobby")) {
           this.tokens[seat.id] = att.token;
           await this.ctx.storage.put("tokens", this.tokens);
@@ -233,7 +250,9 @@ export class Room extends DurableObject<Env> {
       // An empty deck makes the start fail with a message instead of a broken game.
       console.error("Couldn't read the prompt bank.", e);
     }
-    return buildDeck(pool, contestants(g).length, g.settings.tier, Math.random, new Set(g.seen ?? []));
+    // Living room: one prompt per player per round. Stage show: a fixed few per round.
+    const perRound = isStage(g) ? STAGE_PROMPTS : contestants(g).length;
+    return buildDeck(pool, perRound, g.settings.tier, Math.random, new Set(g.seen ?? []));
   }
 
   private async apply(action: Action, ws?: WebSocket, reschedule = true) {
@@ -245,11 +264,38 @@ export class Room extends DurableObject<Env> {
       return;
     }
     if (result.state === this.game) return;
+    const before = this.game;
     this.game = result.state;
     if (action.type !== "tick" && action.type !== "disconnect") this.lastActivity = now;
-    if (!UNSAVED.has(action.type)) await this.save();
+    // A crowd action that didn't move the game on: answer the phone now, batch the rest.
+    if (isStage(this.game) && CROWD_ACTIONS.has(action.type) && before.phase === this.game.phase) {
+      if (ws) {
+        const att = ws.deserializeAttachment() as Attachment | null;
+        if (att) this.sendState(ws, att);
+      }
+      if (!UNSAVED.has(action.type)) this.dirty = true;
+      this.flushTimer ??= setTimeout(() => void this.flush(), CROWD_FLUSH_MS);
+      return;
+    }
+    this.cancelFlush();
+    if (!UNSAVED.has(action.type) || this.dirty) await this.save();
+    this.dirty = false;
     if (reschedule) await this.schedule();
     this.broadcastState();
+  }
+
+  /** Sends the batched crowd changes: one save (if needed) and one update to every screen. */
+  private async flush() {
+    this.flushTimer = null;
+    if (!this.game) return;
+    if (this.dirty) await this.save();
+    this.dirty = false;
+    this.broadcastState();
+  }
+
+  private cancelFlush() {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
   }
 
   /** One row per real change. */

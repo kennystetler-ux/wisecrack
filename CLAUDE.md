@@ -58,6 +58,19 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   answer-and-vote party format, but never its name, logo, characters or art; a 100%
   sweep is "CLEAN SWEEP!".
 
+## Stage show (`settings.mode === "stage"`)
+
+- 2-4 contestants, any size audience. Once a host exists, phones join with no name
+  (`anon`); anyone can `volunteer` with a name and the host `pick`s 2-4. Contestants answer
+  the same 3 prompts per round (`stage` state, phases `stageAnswer`/`stageVote`/`stageReveal`);
+  the audience picks one answer per prompt (share x 1000 x round multiplier, landslide
+  bonus at 90%). Final: audience picks one; split 3000 by share.
+- Crowd cost: `visiblePlayers` sends audience phones only contestants, host and self; votes,
+  audience joins and connects update the acting phone at once and batch the save and
+  broadcast (`CROWD_FLUSH_MS`) in `worker/index.ts`. Tested with 150 bots
+  (`npm run bots -- 150 [baseUrl] --stage`).
+- The TV keeps a QR join panel in the corner all game (`JoinCorner`).
+
 ## Family-safe features
 
 - `shared/wordfilter.ts`: blocked words for answers and names (edit the lists there;

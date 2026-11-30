@@ -6,7 +6,10 @@
 // wait until a human joins (so the human is the host), then join.
 // --auto: don't wait for a human. The first bot hosts, starts with short clocks, and
 // the bots play a whole game by themselves (handy for watching the TV).
-const AUTO = process.argv.includes("--auto");
+// --stage: a stage show played by bots: a host bot, COUNT nameless audience bots, two of
+// whom volunteer and get picked. Use a big COUNT (100+) to test a crowd.
+const STAGE = process.argv.includes("--stage");
+const AUTO = process.argv.includes("--auto") || STAGE;
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const COUNT = Number(args[0] ?? 5);
 const BASE = args[1] ?? "http://127.0.0.1:8787";
@@ -89,17 +92,50 @@ if (!AUTO) await new Promise((resolve) => {
 log(AUTO ? "Bots are joining and will play by themselves..." : "A player joined. Sending in the bots...");
 
 const bots = [];
-for (let i = 0; i < COUNT; i++) {
-  const b = connect(code, { role: "player", pid: id("bot"), token: id("tok") });
-  b.name = NAMES[i % NAMES.length] + (i >= NAMES.length ? ` ${Math.floor(i / NAMES.length) + 1}` : "");
-  await b.open;
-  b.send({ t: "join", name: b.name });
-  bots.push(b);
-  await sleep(350);
+if (STAGE) {
+  // The host joins first with a name, switches the room to a stage show, then the crowd pours in.
+  const host = connect(code, { role: "player", pid: id("host"), token: id("tok") });
+  await host.open;
+  host.send({ t: "join", name: "Host Bot" });
+  await sleep(500);
+  host.act({ type: "settings", patch: { mode: "stage", approval: false, answerSecs: 30, voteSecs: 12 } });
+  await sleep(500);
+  bots.push(host);
+  for (let i = 0; i < COUNT; i++) {
+    const b = connect(code, { role: "player", pid: id("crowd"), token: id("tok") });
+    await b.open;
+    b.send({ t: "join", name: "" });
+    bots.push(b);
+    if (i % 25 === 24) log(`${i + 1} in the audience...`);
+    await sleep(40);
+  }
+  await sleep(1500);
+  const cast = bots.slice(1, 3);
+  cast.forEach((b, i) => b.act({ type: "volunteer", name: NAMES[i] }));
+  await sleep(1000);
+  for (const b of cast) host.act({ type: "pick", targetId: b.you, on: true });
+  await sleep(1000);
+  host.act({ type: "start" });
+  log(`Stage show started: ${COUNT} in the audience, ${NAMES[0]} and ${NAMES[1]} playing.`);
+} else {
+  for (let i = 0; i < COUNT; i++) {
+    const b = connect(code, { role: "player", pid: id("bot"), token: id("tok") });
+    b.name = NAMES[i % NAMES.length] + (i >= NAMES.length ? ` ${Math.floor(i / NAMES.length) + 1}` : "");
+    await b.open;
+    b.send({ t: "join", name: b.name });
+    bots.push(b);
+    await sleep(350);
+  }
+  log(`${bots.length} bots are in.`);
 }
-log(`${bots.length} bots are in.`);
 
-if (AUTO) {
+if (STAGE) {
+  let over = false;
+  watcher.onState = (s) => {
+    if (s.phase === "gameOver" && !over) log("Game over.");
+    over = s.phase === "gameOver";
+  };
+} else if (AUTO) {
   const host = bots[0];
   host.act({ type: "settings", patch: { answerSecs: 30, voteSecs: 10 } });
   await sleep(800);
@@ -129,6 +165,27 @@ for (const b of bots) {
       setTimeout(() => b.act({ type: "finalVote", keys }), rand(3000, 10000));
     }
     if (s.phase === "lobby") busy.clear();
+    // Stage show: contestants answer all the round's prompts; the audience votes.
+    const st = s.stage;
+    if (st && s.phase === "stageAnswer") {
+      st.mine.forEach((q, nth) => {
+        const key = `s${st.n}-${q.id}`;
+        if (q.answer !== null || busy.has(key)) return;
+        busy.add(key);
+        const help = Math.random() < 0.1;
+        setTimeout(() => b.act({ type: "stageAnswer", promptId: q.id, text: help ? "" : pick(ANSWERS), help }), rand(3000, 9000) + nth * 3000);
+      });
+    }
+    if (st?.prompt && s.phase === "stageVote" && st.prompt.myVote === null && !st.prompt.answers.some((a) => a.mine)) {
+      const key = `sv${st.n}-${st.prompt.id}`;
+      if (!busy.has(key)) {
+        busy.add(key);
+        // The crowd leans toward the first answer so some prompts are landslides.
+        const n = st.prompt.answers.length;
+        const choice = Math.random() < 0.55 ? 0 : Math.floor(Math.random() * n);
+        setTimeout(() => b.act({ type: "stageVote", key: choice }), rand(1000, 8000));
+      }
+    }
     // The host bot (auto mode) checks answers: replaces about one in ten, approves the rest.
     if (s.review?.length) {
       const keys = s.review.map((i) => i.key);
