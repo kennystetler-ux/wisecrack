@@ -40,7 +40,6 @@ ok(/another phone/.test(old.last("closed")?.reason ?? "") && old.closeCode !== n
 
 // Host removes Rita: her phone is told and stops.
 host.send({ t: "act", action: { type: "kick", targetId: "ritaseat01" } }); await sleep(400);
-console.log(JSON.stringify(rita3.msgs.map(m=>m.t)), rita3.closeCode, rita3.ws.readyState);
 await sleep(300);
 ok(rita3.last("closed")?.reason?.includes("took you out") && rita3.closeCode !== null, "removed player is told and closes cleanly");
 ok(!host.last("state").state.players.ritaseat01, "removed player is gone from the room");

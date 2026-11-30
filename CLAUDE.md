@@ -24,6 +24,14 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   `npm run db:migrate` to the real database.
 - Don't load prompt lists copied from commercial games; the bank is for the family's own prompts.
 
+## Deploy
+
+- Live at https://wisecrack.kennystetler.com; `npm run deploy` (wrangler, the owner's
+  personal Cloudflare account). D1 database `wisecrack`; schema changes: `npm run db:migrate`.
+- `ADMIN_PASSWORD` is a Worker secret the owner set; never print or change it.
+- GitHub: kennystetler-ux/wisecrack (HTTPS remote). gh's active account is a different one,
+  so push with `GH_TOKEN=$(gh auth token --user kennystetler-ux)` and a credential helper.
+
 ## Product rules
 
 - First to join is the host. While the host's phone is offline, the longest-here
