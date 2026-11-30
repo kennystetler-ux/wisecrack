@@ -1029,3 +1029,48 @@ button { cursor: pointer; }
 .vote-counter span { font-size: 0.5em; }
 .player-pill { display: inline-block; margin-top: 14px; background: var(--ink); color: var(--yellow); font-weight: 900; border-radius: 999px; padding: 6px 14px; font-size: 16px; letter-spacing: 0.04em; }
 .link-box { font-weight: 900; font-size: 16px; background: var(--cream); border: 3px dashed var(--ink); border-radius: 12px; padding: 10px 12px; word-break: break-all; }
+.entry-btn .entry-line { font-size: 21px; }
+.my-final { text-align: left; font-size: 17px; }
+.my-final div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-top: 2px dashed #e4dff2; }
+.my-final b { font-family: var(--display); font-weight: 400; font-size: 20px; }
+
+/* ------------------------------------------------------------ TV: final round options */
+.page-dots { display: flex; justify-content: center; gap: calc(var(--u) * 0.6); margin-top: calc(var(--u) * 1.2); }
+.page-dots i { width: calc(var(--u) * 1); height: calc(var(--u) * 1); border-radius: 50%; background: rgba(255, 255, 255, 0.45); border: calc(var(--u) * 0.15) solid var(--ink); }
+.page-dots i.on { background: var(--yellow); }
+.final-reveal { flex: 1; min-height: 0; display: flex; gap: calc(var(--u) * 2.4); margin-top: calc(var(--u) * 2); }
+.final-best {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-auto-rows: min-content;
+  gap: calc(var(--u) * 0.9);
+  font-size: calc(var(--u) * 1.6);
+}
+.final-best .final-card { padding: 0.45em 0.7em; }
+.final-totals {
+  width: calc(var(--u) * 30);
+  align-self: flex-start;
+  padding: calc(var(--u) * 1.4);
+  border-width: calc(var(--u) * 0.3);
+  border-radius: calc(var(--u) * 1.4);
+  box-shadow: 0 calc(var(--u) * 0.5) 0 var(--ink);
+  font-size: calc(var(--u) * 1.6);
+  max-height: 100%;
+  overflow: hidden;
+}
+.totals-title { font-family: var(--display); font-size: 1.4em; margin-bottom: calc(var(--u) * 0.6); }
+.total-row { display: flex; align-items: center; gap: calc(var(--u) * 0.8); padding: calc(var(--u) * 0.35) 0; animation: slide-l 0.4s ease backwards; }
+.total-row .sticker { font-size: 1em; }
+.total-votes { color: var(--muted); font-weight: 900; }
+.total-votes::after { content: " votes"; font-size: 0.75em; }
+.total-points { font-family: var(--display); min-width: 4em; text-align: right; }
+/* Voting: one short answer per card, so they can be big. */
+.final-grid.opts { font-size: calc(var(--u) * 2.8); }
+.final-grid.opts.m { font-size: calc(var(--u) * 2.4); }
+.final-grid.opts.s { font-size: calc(var(--u) * 2); }
+.final-grid.opts .final-card { padding: 0.6em 0.8em; min-height: 3.2em; display: flex; align-items: center; }
+.total-more { color: var(--muted); font-weight: 900; text-align: right; margin-top: calc(var(--u) * 0.4); }
+.final-totals .total-row { padding: calc(var(--u) * 0.2) 0; }
+.final-totals { font-size: calc(var(--u) * 1.45); }

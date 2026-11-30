@@ -285,13 +285,15 @@ function finishRound(s: GameState, now: number) {
 
 // ------------------------------------------------------------ the final round
 
-/** How many votes someone gets in the final: 3, or fewer if there aren't 3 other entries. */
+/**
+ * How many answers someone picks in the final: 3, or fewer if there aren't 3 they can
+ * pick (never their own). Stage shows: the audience picks; contestants don't vote.
+ */
 export const finalVoteCount = (s: Pick<GameState, "final" | "settings" | "players">, voter: string): number => {
   const f = s.final;
   if (!f) return 0;
-  // Stage shows: the audience picks one favorite; contestants don't vote.
-  if (isStage(s)) return s.players[voter]?.audience && f.order.length > 0 ? 1 : 0;
-  return Math.min(FINAL_VOTES, f.order.filter((id) => id !== voter).length);
+  if (isStage(s)) return s.players[voter]?.audience ? Math.min(FINAL_VOTES, f.options.length) : 0;
+  return Math.min(FINAL_VOTES, f.options.filter((o) => o.owner !== voter).length);
 };
 const finalVoters = (s: GameState) => Object.keys(s.players).filter((id) => finalVoteCount(s, id) > 0);
 
@@ -300,33 +302,41 @@ function startFinal(s: GameState, now: number) {
   if (!q) return gameOver(s, now);
   // Three answers only when the prompt asks for three things; otherwise one, like any prompt.
   const count = q.round === "final" || asksForThree(q.text) ? FINAL_ANSWERS : 1;
-  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), count, entries: {}, order: [], votes: {}, result: null };
+  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), count, entries: {}, options: [], votes: {}, result: null };
   s.phase = "finalAnswer";
   setClock(s, now, s.settings.answerSecs * 1000);
 }
 
 function startFinalVote(s: GameState, now: number) {
   const f = s.final!;
-  f.order = shuffle(s, Object.keys(f.entries));
-  if (f.order.length === 0) return gameOver(s, now);
+  // Every answer becomes its own option, shuffled so nobody can tell whose is whose.
+  f.options = shuffle(s, Object.entries(f.entries).flatMap(([owner, e]) =>
+    e.answers.map((text, line) => ({ id: `${owner}:${line}`, owner, text, help: !!e.helped?.[line] }))));
+  if (f.options.length === 0) return gameOver(s, now);
   if (finalVoters(s).length === 0) return decideFinal(s, now);
   s.phase = "finalVote";
   setClock(s, now, s.settings.voteSecs * 2000);
 }
 
+/** Scores the final: each player gets the points their answers' votes earned. */
 function decideFinal(s: GameState, now: number) {
   const f = s.final!;
-  const result: Record<string, { votes: number; points: number }> = {};
-  for (const id of f.order) result[id] = { votes: 0, points: 0 };
-  for (const picks of Object.values(f.votes)) for (const id of picks) if (result[id]) result[id].votes++;
-  const total = Object.values(result).reduce((n, r) => n + r.votes, 0);
-  for (const [id, r] of Object.entries(result)) {
+  const options: Record<string, { votes: number; points: number }> = {};
+  for (const o of f.options) options[o.id] = { votes: 0, points: 0 };
+  for (const picks of Object.values(f.votes)) for (const id of picks) if (options[id]) options[id].votes++;
+  const total = Object.values(options).reduce((n, r) => n + r.votes, 0);
+  const players: Record<string, { votes: number; points: number }> = {};
+  for (const id of Object.keys(f.entries)) players[id] = { votes: 0, points: 0 };
+  for (const o of f.options) {
+    const r = options[o.id];
     // Stage shows split a fixed prize by vote share (a big crowd would swamp per-vote points).
-    const base = isStage(s) ? (total ? Math.round((r.votes / total) * STAGE_FINAL_POINTS) : 0) : r.votes * FINAL_VOTE_POINTS;
-    r.points = Math.round(base * (f.entries[id].help ? 0.5 : 1));
-    if (s.players[id]) s.players[id].score += r.points;
+    const base = isStage(s) ? (total ? (r.votes / total) * STAGE_FINAL_POINTS : 0) : r.votes * FINAL_VOTE_POINTS;
+    r.points = Math.round(base * (o.help ? 0.5 : 1));
+    players[o.owner].votes += r.votes;
+    players[o.owner].points += r.points;
   }
-  f.result = result;
+  for (const [id, t] of Object.entries(players)) if (s.players[id]) s.players[id].score += t.points;
+  f.result = { options, players };
   s.phase = "finalReveal";
   setClock(s, now, FINAL_REVEAL_MS);
 }
@@ -560,18 +570,22 @@ function finalView(s: GameState, viewer: string): FinalView {
     count: f.count,
     done: contestants(s).filter((p) => f.entries[p.id]).map((p) => p.id),
     mine: f.entries[viewer]?.answers ?? null,
-    entries: f.order.map((id, key) => ({
+    entries: f.options.map((o, key) => ({
       key,
-      answers: f.entries[id].answers,
-      author: decided ? id : null,
-      mine: id === viewer,
-      votes: decided ? f.result![id].votes : null,
-      voters: decided ? Object.keys(f.votes).filter((v) => f.votes[v].includes(id)) : null,
-      points: decided ? f.result![id].points : null,
-      help: decided ? !!f.entries[id].help : null,
+      text: o.text,
+      author: decided ? o.owner : null,
+      mine: o.owner === viewer,
+      votes: decided ? f.result!.options[o.id].votes : null,
+      // Names of who picked it: living room only (a stage crowd would be hundreds).
+      voters: decided && !isStage(s) ? Object.keys(f.votes).filter((v) => f.votes[v].includes(o.id)) : null,
+      points: decided ? f.result!.options[o.id].points : null,
+      help: decided ? o.help : null,
     })),
+    totals: decided
+      ? Object.entries(f.result!.players).map(([id, t]) => ({ id, ...t })).sort((a, b) => b.points - a.points)
+      : null,
     myVoteCount: finalVoteCount(s, viewer),
-    myVotes: myPicks ? myPicks.map((id) => f.order.indexOf(id)) : null,
+    myVotes: myPicks ? myPicks.map((id) => f.options.findIndex((o) => o.id === id)) : null,
     voted: voting && !isStage(s) ? Object.keys(f.votes) : [],
     voters: voting && !isStage(s) ? finalVoters(s) : [],
     voteCount: Object.keys(f.votes).length,
@@ -776,15 +790,20 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const answers = Array.from({ length: n }, (_, i) => cleanAnswer(String(given[i] ?? ""), n === 1 ? ANSWER_MAX : FINAL_ANSWER_MAX));
       if (answers.some((a) => a && isBlocked(a))) return fail(FAMILY_FRIENDLY);
       const typed = answers.filter(Boolean);
+      const helped = answers.map(() => false);
       if (action.help) {
-        // Fill the blanks; the whole entry earns half.
-        for (let i = 0; i < answers.length; i++) if (!answers[i]) answers[i] = pick(s, helpersFor(n), answers);
+        // Fill the blanks; votes for the filled-in lines earn half.
+        for (let i = 0; i < answers.length; i++) {
+          if (answers[i]) continue;
+          answers[i] = pick(s, helpersFor(n), answers);
+          helped[i] = true;
+        }
       } else if (typed.length < n) {
         return fail(n === 1 ? "Type an answer first." : `Fill in all ${n} answers.`);
       }
       // Pre-written lines need no checking; anything typed does.
       const ok = preApproved(s, action.playerId) || (action.help === true && typed.length === 0);
-      s.final.entries[action.playerId] = { answers, at: now, help: action.help === true || undefined, ok };
+      s.final.entries[action.playerId] = { answers, at: now, help: helped.some(Boolean) || undefined, helped, ok };
       return done();
     }
 
@@ -830,8 +849,10 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       if (typeof line === "number" && line >= 0 && line < e.answers.length) {
         // One line swapped; the host still approves the entry.
         e.answers[line] = pick(s, helpersFor(s.final!.count), e.answers);
+        if (e.helped) e.helped[line] = false;
       } else {
         for (let i = 0; i < e.answers.length; i++) e.answers[i] = pick(s, helpersFor(s.final!.count), e.answers);
+        e.helped = e.answers.map(() => false);
         e.ok = true;
       }
       return done();
@@ -854,10 +875,10 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const want = finalVoteCount(s, action.playerId);
       if (want === 0) return fail("There's nothing for you to vote on.");
       const keys = Array.isArray(action.keys) ? action.keys : [];
-      const picks = Array.from(new Set(keys)).map((k) => f.order[k]);
-      if (picks.length !== want || picks.some((id) => !id)) return fail(`Pick ${want} answers.`);
-      if (picks.includes(action.playerId)) return fail("You can't vote for your own answers.");
-      f.votes[action.playerId] = picks;
+      const picks = Array.from(new Set(keys)).map((k) => f.options[k]);
+      if (picks.length !== want || picks.some((o) => !o)) return fail(want === 1 ? "Pick an answer." : `Pick ${want} answers.`);
+      if (picks.some((o) => o.owner === action.playerId)) return fail("You can't vote for your own answers.");
+      f.votes[action.playerId] = picks.map((o) => o.id);
       return done();
     }
 

@@ -210,9 +210,14 @@ describe("round 1", () => {
     // Everyone (audience too) gives 3 votes, never to themselves.
     const v0 = viewFor(s, ids(4)[0]).final!;
     expect(v0.myVoteCount).toBe(3);
-    const ownKey = v0.entries.find((e) => e.mine)!.key;
-    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [ownKey, (ownKey + 1) % 4, (ownKey + 2) % 4] }, clock).error).toMatch(/own/);
-    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [(ownKey + 1) % 4] }, clock).error).toMatch(/Pick 3/);
+    // Every answer is its own option: 4 players x 3 answers.
+    expect(v0.entries).toHaveLength(12);
+    const own = v0.entries.filter((e) => e.mine).map((e) => e.key);
+    const others = v0.entries.filter((e) => !e.mine).map((e) => e.key);
+    expect(own).toHaveLength(3);
+    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [own[0], others[0], others[1]] }, clock).error).toMatch(/own/);
+    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [others[0]] }, clock).error).toMatch(/Pick 3/);
+    expect(reduce(s, { type: "finalVote", playerId: ids(4)[0], keys: [others[0], others[0], others[1]] }, clock).error).toMatch(/Pick 3/);
     expect(v0.entries.every((e) => e.author === null)).toBe(true);
     const before = { ...Object.fromEntries(Object.values(s.players).map((p) => [p.id, p.score])) };
     for (const id of [...ids(4), "latecomer1"]) {
@@ -221,9 +226,15 @@ describe("round 1", () => {
       s = act(s, { type: "finalVote", playerId: id, keys });
     }
     expect(s.phase).toBe("finalReveal");
-    const total = Object.values(s.final!.result!).reduce((a, r) => a + r.votes, 0);
+    const total = Object.values(s.final!.result!.options).reduce((a, r) => a + r.votes, 0);
     expect(total).toBe(15);
-    for (const [id, r] of Object.entries(s.final!.result!)) expect(s.players[id].score - before[id]).toBe(r.votes * 300);
+    // Each player scores 300 per vote their answers got, added up.
+    for (const [id, t] of Object.entries(s.final!.result!.players)) {
+      expect(t.points).toBe(t.votes * 300);
+      expect(s.players[id].score - before[id]).toBe(t.points);
+    }
+    const totals = viewFor(s, "tv").final!.totals!;
+    expect(totals.map((t) => t.points)).toEqual([...totals.map((t) => t.points)].sort((a, b) => b - a));
     s = act(s, { type: "tick" }, 13_000);
     expect(s.phase).toBe("gameOver");
     // Play again: back to the lobby, scores cleared, the audience joins in.
@@ -240,7 +251,8 @@ describe("round 1", () => {
       s = act(s, { type: "tick" }, 60_000);
     }
     for (const id of ids(3)) s = act(s, { type: "finalAnswer", playerId: id, answers: ["x", "y", "z"] });
-    expect(viewFor(s, ids(3)[0]).final!.myVoteCount).toBe(2);
+    // 9 answers, 6 of them someone else's: a full 3 picks.
+    expect(viewFor(s, ids(3)[0]).final!.myVoteCount).toBe(3);
   });
 });
 
@@ -487,6 +499,9 @@ describe("final answer count", () => {
     expect(s.final!.entries[ids(3)[0]].answers).toEqual(["A single answer"]);
     s = act(s, { type: "finalAnswer", playerId: ids(3)[1], answers: [""], help: true });
     expect(HELP_ANSWERS).toContain(s.final!.entries[ids(3)[1]].answers[0]);
+    // One answer each from 3 players: 2 that aren't yours, so 2 picks.
+    s = act(s, { type: "finalAnswer", playerId: ids(3)[2], answers: ["Third"] });
+    expect(viewFor(s, ids(3)[0]).final!.myVoteCount).toBe(2);
   });
 });
 
@@ -597,14 +612,16 @@ describe("stage show", () => {
     expect(s.final!.count).toBe(3);
     for (const id of ["crowd000", "crowd001"]) s = act(s, { type: "finalAnswer", playerId: id, answers: ["x", "y", "z"] });
     expect(s.phase).toBe("finalVote");
-    // The audience picks one favorite; the final is split by share of 3000.
-    expect(viewFor(s, "crowd010").final!.myVoteCount).toBe(1);
+    // The audience picks 3 of the 6 answers; the final's 3000 is split by vote share.
+    expect(viewFor(s, "crowd010").final!.myVoteCount).toBe(3);
+    expect(viewFor(s, "crowd010").final!.entries).toHaveLength(6);
     expect(viewFor(s, "crowd000").final!.myVoteCount).toBe(0);
     expect(viewFor(s, "tv").final!.voters).toEqual([]);
-    for (const id of stageVoters(s)) s = act(s, { type: "finalVote", playerId: id, keys: [0] });
+    for (const id of stageVoters(s)) s = act(s, { type: "finalVote", playerId: id, keys: [0, 1, 2] });
     expect(s.phase).toBe("finalReveal");
-    const winner = s.final!.order[0];
-    expect(s.final!.result![winner].points).toBe(3000);
+    const split = Object.values(s.final!.result!.players).reduce((a, t) => a + t.points, 0);
+    expect(Math.abs(split - 3000)).toBeLessThanOrEqual(3);
+    expect(viewFor(s, "tv").final!.entries.every((e) => e.voters === null)).toBe(true);
     s = act(s, { type: "tick" }, 13_000);
     expect(s.phase).toBe("gameOver");
     // Play again keeps the same two on stage.
@@ -626,5 +643,38 @@ describe("stage show", () => {
     s = act(s, { type: "replace", playerId: "host0001", key: items[0].key });
     s = act(s, { type: "approve", playerId: "host0001", keys: items.slice(1).map((i) => i.key) });
     expect(s.phase).toBe("answersIn");
+  });
+});
+
+describe("final: every answer is its own option", () => {
+  it("scores each answer's votes for its writer, half for Help me! lines", () => {
+    let s = createGame("TEST", 11);
+    for (const id of ids(4)) s = join(s, id);
+    s = act(s, { type: "settings", playerId: ids(4)[0], patch: { approval: false } });
+    const pool = [...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, text: `Head ${i}`, round: "1" as const, tier: "all" as const })),
+      { id: "f", text: "Three things in a pocket", round: "final" as const, tier: "all" as const }];
+    s = act(s, { type: "start", playerId: ids(4)[0], deck: buildDeck(pool, 4, "all", Math.random) });
+    for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
+      if (s.phase === "answer") s = answerAll2(s);
+      s = act(s, { type: "tick" }, 60_000);
+    }
+    const [a, b, c, d] = ids(4);
+    s = act(s, { type: "finalAnswer", playerId: a, answers: ["Lint", "Keys", "Gum"] });
+    s = act(s, { type: "finalAnswer", playerId: b, answers: ["Mouse", "", ""], help: true });
+    s = act(s, { type: "finalAnswer", playerId: c, answers: ["Coins", "Phone", "Note"] });
+    s = act(s, { type: "finalAnswer", playerId: d, answers: ["Rock", "Shell", "Sand"] });
+    const keyOf = (text: string) => s.final!.options.findIndex((o) => o.text === text);
+    const helpLine = s.final!.options.find((o) => o.owner === b && o.help)!;
+    // b, c and d each vote for two of a's answers and b's helped line; a votes for c's.
+    for (const v of [b, c, d]) {
+      const picks = v === b ? [keyOf("Lint"), keyOf("Keys"), keyOf("Coins")] : [keyOf("Lint"), keyOf("Keys"), s.final!.options.findIndex((o) => o.id === helpLine.id)];
+      s = act(s, { type: "finalVote", playerId: v, keys: picks });
+    }
+    s = act(s, { type: "finalVote", playerId: a, keys: [keyOf("Coins"), keyOf("Phone"), keyOf("Note")] });
+    const p = s.final!.result!.players;
+    expect(p[a]).toEqual({ votes: 6, points: 1800 });
+    expect(p[b]).toEqual({ votes: 2, points: 300 });
+    expect(p[c]).toEqual({ votes: 4, points: 1200 });
+    expect(p[d]).toEqual({ votes: 0, points: 0 });
   });
 });

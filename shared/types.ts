@@ -185,9 +185,21 @@ export type Phase =
 export interface FinalEntry {
   answers: string[];
   at: number;
-  /** Used "Help me!": votes are worth half. */
+  /** Used "Help me!" (on any line). */
   help?: boolean;
+  /** Which lines "Help me!" filled in: votes for those are worth half. */
+  helped?: boolean[];
   ok: boolean;
+}
+
+/** In the final, every answer is its own option to vote for. */
+export interface FinalOption {
+  /** "<player id>:<line>" */
+  id: string;
+  owner: string;
+  text: string;
+  /** Filled in by "Help me!": votes are worth half. */
+  help: boolean;
 }
 
 export interface FinalRound {
@@ -197,12 +209,15 @@ export interface FinalRound {
   count: number;
   /** Entry owner id -> their answers. */
   entries: Record<string, FinalEntry>;
-  /** Entry owner ids in the order everyone sees them. Set when voting starts. */
-  order: string[];
-  /** Voter id -> entry owner ids they voted for. */
+  /** Every answer as its own option, shuffled. Set when voting starts. */
+  options: FinalOption[];
+  /** Voter id -> the option ids they picked. */
   votes: Record<string, string[]>;
-  /** Entry owner id -> votes and points, once decided. */
-  result: Record<string, { votes: number; points: number }> | null;
+  /** Votes and points per option and per player, once decided. */
+  result: {
+    options: Record<string, { votes: number; points: number }>;
+    players: Record<string, { votes: number; points: number }>;
+  } | null;
 }
 
 /** Stage show: one prompt every contestant answers. */
@@ -291,10 +306,11 @@ export interface RoundView {
   gained: Record<string, number>;
 }
 
+/** One answer in the final, as everyone votes on it. */
 export interface FinalEntryView {
-  /** Position in the order everyone sees. */
+  /** Position in the shuffled list everyone sees. */
   key: number;
-  answers: string[];
+  text: string;
   /** Who wrote it: only after the reveal. */
   author: string | null;
   mine: boolean;
@@ -322,8 +338,10 @@ export interface FinalView {
   done: string[];
   /** The viewer's own answers, once sent. */
   mine: string[] | null;
-  /** Entries, once voting starts. */
+  /** Every answer as its own option, once voting starts. */
   entries: FinalEntryView[];
+  /** Each player's final-round votes and points, best first, after the reveal. */
+  totals: { id: string; votes: number; points: number }[] | null;
   /** How many votes the viewer has to give (0 if none). */
   myVoteCount: number;
   /** Entry keys the viewer voted for. */

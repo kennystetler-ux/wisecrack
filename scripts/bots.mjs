@@ -189,7 +189,8 @@ for (const b of bots) {
     // The host bot (auto mode) checks answers: replaces about one in ten, approves the rest.
     if (s.review?.length) {
       const keys = s.review.map((i) => i.key);
-      const tag = `r:${keys.join(",")}`;
+      // Keys repeat between rounds ("m3:1"), so the tag includes the round.
+      const tag = `r:${s.final ? "f" : (s.stage ?? s.round)?.n}:${keys.join(",")}`;
       if (!busy.has(tag)) {
         busy.add(tag);
         setTimeout(() => {

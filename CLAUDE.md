@@ -38,6 +38,11 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   The final uses prompts marked "final" or that ask for three things (`asksForThree`), and
   then each player writes 3 answers. With none, it uses a regular prompt and each player
   writes 1 answer (never three answers to a one-answer prompt; the owner asked for that).
+- Final round: every answer is its own option (`FinalRound.options`, "<player>:<line>",
+  shuffled). Everyone picks 3 different options, never their own; each player scores
+  300 per vote their answers got (Help me! lines half). Stage shows: the audience picks 3
+  and 3000 is split by vote share. The TV pages through 15 options at a time while people
+  vote, then shows the top 9 answers and the top 7 players' final-round totals.
 - Codes in prompt text: `<BLANK>` (or `______`) is drawn as an underline; `<ANYPLAYER>`
   becomes a random player's name at deal time (preferring someone not answering it).
 - There are no built-in prompts: an empty bank means the game can't start. `npm run db:pull`

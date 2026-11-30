@@ -563,7 +563,7 @@ function FinalVoting({ s, act, now }: { s: GameView; act: Act; now: () => number
         <button key={e.key} disabled={e.mine} onClick={() => toggle(e.key)}
           className={`entry-btn${picked.includes(e.key) ? " on" : ""}${e.mine ? " mine" : ""}`}>
           {e.mine && <span className="tag">YOURS</span>}
-          {e.answers.map((a, i) => <span key={i} className="entry-line">{a}</span>)}
+          <span className="entry-line">{e.text}</span>
           {picked.includes(e.key) && <span className="vote-mark">✓</span>}
         </button>
       ))}
@@ -576,13 +576,22 @@ function FinalVoting({ s, act, now }: { s: GameView; act: Act; now: () => number
   );
 }
 
+/** Your answers in the final: votes for each, and your total. */
 function FinalResult({ s }: { s: GameView }) {
-  const mine = s.final!.entries.find((e) => e.mine);
-  if (!mine) return <Note big="Watch the TV!" />;
+  const f = s.final!;
+  const mine = f.entries.filter((e) => e.mine);
+  if (!mine.length) return <Note big="Watch the TV!" />;
+  const votes = mine.reduce((n, e) => n + (e.votes ?? 0), 0);
+  const points = mine.reduce((n, e) => n + (e.points ?? 0), 0);
   return (
     <div className="card stack center pop-soft">
-      <div className="big-line">{mine.votes === 1 ? "1 vote" : `${mine.votes} votes`}</div>
-      <div className="points">+{mine.points}</div>
+      <div className="big-line">{votes === 1 ? "1 vote" : `${votes} votes`}</div>
+      <div className="points">+{points}</div>
+      {mine.length > 1 && (
+        <div className="my-final">
+          {mine.map((e) => <div key={e.key}><span>{e.text}</span><b>{e.votes}</b></div>)}
+        </div>
+      )}
     </div>
   );
 }

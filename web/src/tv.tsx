@@ -312,19 +312,30 @@ function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number })
   );
 }
 
+/** During the vote the TV pages through this many answers at a time (phones list them all). */
+const FINAL_PAGE = 15;
+const FINAL_PAGE_MS = 6000;
+
 function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
   const left = useSeconds(s, now);
   const f = s.final!;
   const revealed = s.phase === "finalReveal";
-  const top = Math.max(0, ...f.entries.map((e) => e.votes ?? 0));
-  // After the reveal, most votes first.
-  const entries = revealed ? f.entries.slice().sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0)) : f.entries;
-  const n = entries.length;
-  // Sized so every entry fits on one screen, up to ~30 players.
-  const cols = n <= 4 ? n : n <= 12 ? 4 : n <= 30 ? 6 : 8;
-  const size = n <= 4 ? "" : n <= 8 ? " m" : n <= 18 ? " s" : " xs";
   const voters = f.voters.map((id) => s.players[id]).filter(Boolean) as Player[];
   const voted = new Set(f.voted);
+  // Big games: more answers than fit, so the TV cycles through pages while people vote.
+  const pages = Math.max(1, Math.ceil(f.entries.length / FINAL_PAGE));
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    if (revealed || pages < 2) return;
+    const t = setInterval(() => setPage((p) => (p + 1) % pages), FINAL_PAGE_MS);
+    return () => clearInterval(t);
+  }, [revealed, pages]);
+  const paged = f.entries.length > FINAL_PAGE + 1;
+  const showing = paged ? f.entries.slice(page * FINAL_PAGE, page * FINAL_PAGE + FINAL_PAGE) : f.entries;
+  const n = paged ? FINAL_PAGE : showing.length;
+  const cols = n <= 4 ? n : n <= 8 ? 4 : n <= 12 ? 4 : 5;
+  const size = n <= 4 ? "" : n <= 8 ? " m" : " s";
+
   return (
     <div className="face">
       <div className="face-top">
@@ -332,29 +343,69 @@ function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
         <div className="card prompt-card pop"><PromptText text={f.prompt} /></div>
         <div className="face-timer">{!revealed && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
       </div>
-      <div className={`final-grid${size}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-        {entries.map((e, i) => {
+      {revealed ? <FinalReveal s={s} /> : (
+        <>
+          <div className={`final-grid opts${size}`} key={page} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+            {showing.map((e, i) => (
+              <div key={e.key} className="card final-card" style={{ animationDelay: `${i * 0.04}s` }}>
+                <div className="final-line">{e.text}</div>
+              </div>
+            ))}
+          </div>
+          {paged && <div className="page-dots">{Array.from({ length: pages }, (_, i) => <i key={i} className={i === page ? "on" : ""} />)}</div>}
+          {s.settings.mode === "stage" ? (
+            <div className="vote-counter">{f.voteCount} <span>of {f.voterCount} voted</span></div>
+          ) : (
+            <div className="voter-row" style={{ marginTop: "auto" }}>
+              {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The final's results: the most-voted answers, and what each player's answers earned. */
+function FinalReveal({ s }: { s: GameView }) {
+  const f = s.final!;
+  const best = f.entries.slice().sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0)).slice(0, 9);
+  const top = best[0]?.votes ?? 0;
+  // The winner screen comes next with everyone; here, the top of the final round.
+  const all = f.totals ?? [];
+  const totals = all.slice(0, 7);
+  return (
+    <div className="final-reveal">
+      <div className="final-best">
+        {best.map((e, i) => {
           const author = e.author ? s.players[e.author] : null;
-          const best = revealed && top > 0 && e.votes === top;
           return (
-            <div key={e.key} className={`card final-card${best ? " best" : ""}`} style={{ animationDelay: `${(revealed ? n - i : i) * 0.06}s` }}>
-              {e.answers.map((a, j) => <div key={j} className="final-line">{a}</div>)}
-              {revealed && (
-                <div className="final-foot">
-                  {author && <Sticker name={author.name} color={author.color} />}
-                  <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}{e.help && " · ½"}</span>
-                </div>
-              )}
+            <div key={e.key} className={`card final-card${top > 0 && e.votes === top ? " best" : ""}`} style={{ animationDelay: `${(best.length - i) * 0.08}s` }}>
+              <div className="final-line">{e.text}</div>
+              <div className="final-foot">
+                {author && <Sticker name={author.name} color={author.color} />}
+                <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}{e.help && " · ½"}</span>
+              </div>
             </div>
           );
         })}
       </div>
-      {!revealed && (
-        s.settings.mode === "stage" ? (
-          <div className="vote-counter">{f.voteCount} <span>of {f.voterCount} voted</span></div>
-        ) : <div className="voter-row" style={{ marginTop: "auto" }}>
-          {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
-        </div>)}
+      <div className="card final-totals">
+        <div className="totals-title">Final round</div>
+        {totals.map((t, i) => {
+          const p = s.players[t.id];
+          if (!p) return null;
+          return (
+            <div key={t.id} className="total-row" style={{ animationDelay: `${0.6 + i * 0.08}s` }}>
+              <Sticker name={p.name} color={p.color} />
+              <span className="spacer" />
+              <span className="total-votes">{t.votes}</span>
+              <span className="total-points">+{t.points}</span>
+            </div>
+          );
+        })}
+        {all.length > totals.length && <div className="total-more">+{all.length - totals.length} more</div>}
+      </div>
     </div>
   );
 }
