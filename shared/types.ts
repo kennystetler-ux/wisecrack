@@ -167,6 +167,8 @@ export interface FinalEntry {
 export interface FinalRound {
   promptId: string;
   prompt: string;
+  /** Answers each player writes: 3 when the prompt asks for three things, otherwise 1. */
+  count: number;
   /** Entry owner id -> their answers. */
   entries: Record<string, FinalEntry>;
   /** Entry owner ids in the order everyone sees them. Set when voting starts. */
@@ -264,6 +266,8 @@ export interface ReviewItem {
 
 export interface FinalView {
   prompt: string;
+  /** Answers each player writes: 3 or 1. */
+  count: number;
   /** Contestants who've sent their answers. */
   done: string[];
   /** The viewer's own answers, once sent. */

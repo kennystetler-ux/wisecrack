@@ -35,8 +35,9 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 ## Prompts
 
 - Rounds 1 and 2 deal from one shuffled pool (a prompt's round label doesn't matter there).
-  The final uses prompts marked "final" or that ask for three things (`asksForThree`);
-  with none, it uses a regular prompt.
+  The final uses prompts marked "final" or that ask for three things (`asksForThree`), and
+  then each player writes 3 answers. With none, it uses a regular prompt and each player
+  writes 1 answer (never three answers to a one-answer prompt; the owner asked for that).
 - Codes in prompt text: `<BLANK>` (or `______`) is drawn as an underline; `<ANYPLAYER>`
   becomes a random player's name at deal time (preferring someone not answering it).
 - There are no built-in prompts: an empty bank means the game can't start. `npm run db:pull`

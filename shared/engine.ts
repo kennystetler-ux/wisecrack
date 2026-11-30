@@ -8,7 +8,7 @@ import {
 } from "./types";
 import { isBlocked } from "./wordfilter";
 import { HELP_ANSWERS, HELP_SHORT } from "./safety";
-import { fillPrompt } from "./prompts";
+import { asksForThree, fillPrompt } from "./prompts";
 
 const FAMILY_FRIENDLY = "Let's keep it family-friendly. Try different words.";
 
@@ -183,6 +183,9 @@ function checkThenGo(s: GameState, now: number) {
   setClock(s, now, ANSWERS_IN_MS);
 }
 
+/** Pre-written answers: short ones for the final's three, full ones otherwise. */
+const helpersFor = (count: number) => (count === 1 ? HELP_ANSWERS : HELP_SHORT);
+
 /** Whether a new answer by `author` goes straight to the TV. */
 const preApproved = (s: GameState, author: string) => !s.settings.approval || author === s.hostId;
 
@@ -274,7 +277,9 @@ const finalVoters = (s: GameState) => Object.keys(s.players).filter((id) => fina
 function startFinal(s: GameState, now: number) {
   const q = s.deck?.final[0];
   if (!q) return gameOver(s, now);
-  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), entries: {}, order: [], votes: {}, result: null };
+  // Three answers only when the prompt asks for three things; otherwise one, like any prompt.
+  const count = q.round === "final" || asksForThree(q.text) ? FINAL_ANSWERS : 1;
+  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), count, entries: {}, order: [], votes: {}, result: null };
   s.phase = "finalAnswer";
   setClock(s, now, s.settings.answerSecs * 1000);
 }
@@ -384,6 +389,7 @@ function finalView(s: GameState, viewer: string): FinalView {
   const voting = s.phase === "finalVote";
   return {
     prompt: f.prompt,
+    count: f.count,
     done: contestants(s).filter((p) => f.entries[p.id]).map((p) => p.id),
     mine: f.entries[viewer]?.answers ?? null,
     entries: f.order.map((id, key) => ({
@@ -569,15 +575,16 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const me = s.players[action.playerId];
       if (!me || me.audience) return fail("You're in the audience this game.");
       if (s.final.entries[action.playerId]) return fail("You already answered.");
+      const n = s.final.count;
       const given = Array.isArray(action.answers) ? action.answers : [];
-      const answers = Array.from({ length: FINAL_ANSWERS }, (_, i) => cleanAnswer(String(given[i] ?? ""), FINAL_ANSWER_MAX));
+      const answers = Array.from({ length: n }, (_, i) => cleanAnswer(String(given[i] ?? ""), n === 1 ? ANSWER_MAX : FINAL_ANSWER_MAX));
       if (answers.some((a) => a && isBlocked(a))) return fail(FAMILY_FRIENDLY);
       const typed = answers.filter(Boolean);
       if (action.help) {
         // Fill the blanks; the whole entry earns half.
-        for (let i = 0; i < answers.length; i++) if (!answers[i]) answers[i] = pick(s, HELP_SHORT, answers);
-      } else if (typed.length < FINAL_ANSWERS) {
-        return fail(`Fill in all ${FINAL_ANSWERS} answers.`);
+        for (let i = 0; i < answers.length; i++) if (!answers[i]) answers[i] = pick(s, helpersFor(n), answers);
+      } else if (typed.length < n) {
+        return fail(n === 1 ? "Type an answer first." : `Fill in all ${n} answers.`);
       }
       // Pre-written lines need no checking; anything typed does.
       const ok = preApproved(s, action.playerId) || (action.help === true && typed.length === 0);
@@ -617,9 +624,9 @@ export function reduce(prev: GameState, action: Action, now: number): Result {
       const line = action.line;
       if (typeof line === "number" && line >= 0 && line < e.answers.length) {
         // One line swapped; the host still approves the entry.
-        e.answers[line] = pick(s, HELP_SHORT, e.answers);
+        e.answers[line] = pick(s, helpersFor(s.final!.count), e.answers);
       } else {
-        for (let i = 0; i < e.answers.length; i++) e.answers[i] = pick(s, HELP_SHORT, e.answers);
+        for (let i = 0; i < e.answers.length; i++) e.answers[i] = pick(s, helpersFor(s.final!.count), e.answers);
         e.ok = true;
       }
       return done();

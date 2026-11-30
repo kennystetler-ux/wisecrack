@@ -120,7 +120,7 @@ for (const b of bots) {
     if (s.phase === "finalAnswer" && f && !f.mine && !s.players[b.you]?.audience && !busy.has("fa")) {
       busy.add("fa");
       const help = Math.random() < 0.15;
-      const three = help ? [pick(SHORT), "", ""] : [pick(SHORT), pick(SHORT), pick(SHORT)];
+      const three = f.count === 1 ? [help ? "" : pick(ANSWERS)] : help ? [pick(SHORT), "", ""] : [pick(SHORT), pick(SHORT), pick(SHORT)];
       setTimeout(() => b.act({ type: "finalAnswer", answers: three, help }), rand(4000, 15000));
     }
     if (s.phase === "finalVote" && f && f.myVoteCount > 0 && !f.myVotes && !busy.has("fv")) {

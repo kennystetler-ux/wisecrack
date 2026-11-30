@@ -460,3 +460,32 @@ describe("three-answer prompts", () => {
     }
   });
 });
+
+describe("final answer count", () => {
+  function toFinal(pool: { id: string; text: string; round: "1" | "2" | "final"; tier: "all" }[]) {
+    let s = createGame("TEST", 5);
+    for (const id of ids(3)) s = join(s, id);
+    s = act(s, { type: "settings", playerId: ids(3)[0], patch: { approval: false } });
+    s = act(s, { type: "start", playerId: ids(3)[0], deck: buildDeck(pool, 3, "all", Math.random) });
+    for (let i = 0; i < 60 && s.phase !== "finalAnswer"; i++) {
+      if (s.phase === "answer") s = answerAll2(s);
+      s = act(s, { type: "tick" }, 60_000);
+    }
+    return s;
+  }
+  const heads = Array.from({ length: 8 }, (_, i) => ({ id: `h${i}`, text: `The best <BLANK> number ${i}`, round: "1" as const, tier: "all" as const }));
+  it("asks for three answers on a three-answer prompt", () => {
+    const s = toFinal([...heads, { id: "t", text: "What are 3 things in a sock drawer?", round: "1", tier: "all" }]);
+    expect(s.final!.count).toBe(3);
+    expect(reduce(s, { type: "finalAnswer", playerId: ids(3)[0], answers: ["one"] }, clock).error).toMatch(/all 3/);
+  });
+  it("asks for one answer when the final has to use a regular prompt", () => {
+    let s = toFinal(heads);
+    expect(s.final!.count).toBe(1);
+    expect(viewFor(s, "tv").final!.count).toBe(1);
+    s = act(s, { type: "finalAnswer", playerId: ids(3)[0], answers: ["A single answer"] });
+    expect(s.final!.entries[ids(3)[0]].answers).toEqual(["A single answer"]);
+    s = act(s, { type: "finalAnswer", playerId: ids(3)[1], answers: [""], help: true });
+    expect(HELP_ANSWERS).toContain(s.final!.entries[ids(3)[1]].answers[0]);
+  });
+});

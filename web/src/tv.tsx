@@ -186,7 +186,7 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
         <Writing s={s} now={now} title={`ROUND ${r.n}`} sub={r.n === 2 ? "Double points! Answer on your phone." : "Answer on your phone!"} done={r.done} />
       )}
       {s.phase === "finalAnswer" && f && (
-        <Writing s={s} now={now} title="FINAL ROUND" sub="Everyone answers this one, three times!" done={f.done} prompt={f.prompt} />
+        <Writing s={s} now={now} title="FINAL ROUND" sub={f.count > 1 ? "Everyone answers this one, three times!" : "Everyone answers this one!"} done={f.done} prompt={f.prompt} />
       )}
       {(s.phase === "finalVote" || s.phase === "finalReveal") && f && <FinalBoard s={s} now={now} />}
       {s.phase === "gameOver" && <Winner s={s} />}

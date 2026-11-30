@@ -480,7 +480,7 @@ function MyScore({ s, me, final = false }: { s: GameView; me: string; final?: bo
 
 function FinalAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act; now: () => number }) {
   const f = s.final!;
-  const [texts, setTexts] = useState(["", "", ""]);
+  const [texts, setTexts] = useState<string[]>(() => Array.from({ length: f.count }, () => ""));
   if (s.players[me].audience) return <Note big="Final round!" small="Everyone's writing. You'll vote in a moment." />;
   if (f.mine) {
     const waiting = contestants(s).length - f.done.length;
@@ -494,14 +494,14 @@ function FinalAnswering({ s, me, act, now }: { s: GameView; me: string; act: Act
       <div className="prompt-text"><PromptText text={f.prompt} /></div>
       {texts.map((t, i) => (
         <label key={i} className="final-field">
-          <span className="num">{i + 1}</span>
-          <input value={t} maxLength={FINAL_ANSWER_MAX} autoComplete="off" autoFocus={i === 0}
+          {texts.length > 1 && <span className="num">{i + 1}</span>}
+          <input value={t} maxLength={texts.length > 1 ? FINAL_ANSWER_MAX : ANSWER_MAX} autoComplete="off" autoFocus={i === 0}
             onChange={(e) => setTexts(texts.map((x, j) => (j === i ? e.target.value : x)))} />
         </label>
       ))}
       <button className="btn go" type="submit" disabled={!ready}>SEND</button>
       <button className="btn help-btn" type="button" onClick={() => act({ type: "finalAnswer", answers: texts, help: true })}>
-        HELP ME! <small>{texts.some((t) => t.trim()) ? "fills the blanks, half points" : "half points"}</small>
+        HELP ME! <small>{texts.length > 1 && texts.some((t) => t.trim()) ? "fills the blanks, half points" : "half points"}</small>
       </button>
     </form>
   );
