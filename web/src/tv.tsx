@@ -254,9 +254,14 @@ function CodeEggs({ code }: { code: string }) {
   );
 }
 
+/** Where phones go. `npm run dev:wifi` puts the TV on 127.0.0.1, which phones can't reach, so there it's the Mac's Wi-Fi name. */
+const JOIN = new URL(
+  /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && import.meta.env.VITE_JOIN_ORIGIN ? import.meta.env.VITE_JOIN_ORIGIN : location.origin,
+);
+
 function useQr(code: string, width: number) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const joinUrl = `${location.origin}/?code=${code}`;
+  const joinUrl = `${JOIN.origin}/?code=${code}`;
   useEffect(() => {
     if (canvas.current) QRCode.toCanvas(canvas.current, joinUrl, { width, margin: 1, color: { dark: "#1d2547", light: "#fffaf0" } });
   }, [joinUrl, width]);
@@ -281,7 +286,7 @@ function Lobby({ s, code }: { s: GameView; code: string }) {
           <canvas ref={canvas} />
           <div className="join-how">
             <div className="label">Join at</div>
-            <div className="url">{location.host}</div>
+            <div className="url">{JOIN.host}</div>
             <div className="label">Room code</div>
             <CodeEggs code={code} />
           </div>
@@ -322,7 +327,7 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
       <div className="tv-top">
         <Logo size="calc(var(--u) * 3.8)" />
         {count && <div className="matchup-count">{count}</div>}
-        <div className="room-chip">{location.host}<b>{code}</b></div>
+        <div className="room-chip">{JOIN.host}<b>{code}</b></div>
       </div>
       {s.phase === "answer" && r && (
         <Writing key={`r${r.n}`} s={s} now={now} title={`Round ${r.n}`} sub={`${timesPoints(r.n)}Answer on your phone!`} done={r.done} />
@@ -654,7 +659,7 @@ function StageLobby({ s, code }: { s: GameView; code: string }) {
           <div className="join-how">
             <div className="big-scan">Scan to vote!</div>
             <div className="label">Or go to</div>
-            <div className="url">{location.host}</div>
+            <div className="url">{JOIN.host}</div>
             <div className="label">And enter</div>
             <CodeEggs code={code} />
           </div>
@@ -687,7 +692,7 @@ function JoinCorner({ s, code }: { s: GameView; code: string }) {
       <canvas ref={canvas} />
       <div>
         <div className="jc-code">{code}</div>
-        <div className="jc-url">{location.host}</div>
+        <div className="jc-url">{JOIN.host}</div>
         <div className="jc-count"><b>{s.audienceOnline}</b> voting</div>
       </div>
     </div>

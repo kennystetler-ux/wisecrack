@@ -16,6 +16,9 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 - `npm test`, `npm run typecheck` before every commit.
 - `npm run dev` serves everything at http://127.0.0.1:8787 (`npm run build` after
   changing the screens; the Worker reloads on save).
+- `npm run dev:wifi` does the same but lets phones on the same Wi-Fi join (Mac only). Open the TV
+  at http://127.0.0.1:8787/tv; its QR code shows the Mac's Wi-Fi name (`JOIN` in `tv.tsx`). Don't open
+  the TV at the Wi-Fi name: browsers won't keep the voice's 92 MB download on plain http.
 - `npm run bots -- 8 [baseUrl] [ROOM]`: bots join once a human is in (the human hosts).
 - `npm run check -- [baseUrl]`: joins, rejoin-by-name, seat tokens, removal, closed rooms.
 - `npm run check:admin -- [baseUrl]`: the prompt admin API (leaves the bank as it was).
@@ -87,7 +90,8 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 - Announcer (`common/voice.ts`): reads each prompt when voting starts, and the final's prompt as
   it appears. Kokoro (open source) runs in a worker in the TV's browser, so no server, key or
   cost, and prompts never leave the TV. The model (92 MB, Hugging Face; its runtime from jsDelivr)
-  downloads once per browser. Lines are made while people type; if one isn't ready in 2.5 s, the
+  downloads once per browser. `web/public/_headers` isolates `/tv` so it can use several
+  processor cores (about 40% faster lines); keep anything the TV loads from other sites CORS-friendly. Lines are made while people type; if one isn't ready in 2.5 s, the
   browser's own voice reads it. The owner picked the "santa" voice at `lift` 1.12.
 - Move the mouse on the TV for Music, Voice and Volume; M toggles the music.
 
