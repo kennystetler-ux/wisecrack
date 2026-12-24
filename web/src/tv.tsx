@@ -1,11 +1,14 @@
 // The TV screen: creates the room, shows how to join, then runs the show.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import "./common/style.css";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
-import { sfx, unlockAudio } from "./common/sound";
-import { Confetti, Logo, PromptText, Sticker, TimerRing, ranked } from "./common/ui";
+import { countdownFrom, cuesFor } from "./common/cues";
+import { hushMusic, playCue, setSoundPrefs, soundPrefs, startMusic, stopMusic, unlockAudio } from "./common/sound";
+import { announce, hush, prepareLines, warmUpVoice } from "./common/voice";
+import { Chick, Egg, FriedEgg, Hatch, type Mood } from "./common/egg";
+import { Confetti, CountUp, EggTimer, Logo, PromptText, calm, ranked } from "./common/ui";
 import { actingHost, audience, contestants, finalVotePoints, isStage, stageFinalPoints } from "../../shared/engine";
 import { isRoomCode } from "../../shared/protocol";
 import { MIN_PLAYERS, type GameView, type MatchupView, type Player } from "../../shared/types";
@@ -62,6 +65,7 @@ function TvApp() {
         )}
       </div>
       {code && !audioOn && <div className="tv-note">Click anywhere to turn on sound</div>}
+      {audioOn && <SoundControls />}
     </div>
   );
 }
@@ -69,7 +73,8 @@ function TvApp() {
 function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; onNewRoom: () => void }) {
   const room = useRoom(code, { role: "tv" });
   const s = room.state;
-  useCues(s, audioOn);
+  useSound(room.status === "gone" ? null : s, room.now, audioOn);
+  useAnnouncer(room.status === "gone" ? null : s, audioOn);
 
   if (room.status === "gone") {
     return (
@@ -90,93 +95,215 @@ function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; o
   );
 }
 
-/** Sound cues from state changes. */
-function useCues(s: GameView | null, on: boolean) {
+/** The music, effects for each change, and ticks as the clock runs out. */
+function useSound(s: GameView | null, now: () => number, on: boolean) {
   const prev = useRef<GameView | null>(null);
   useEffect(() => {
     const p = prev.current;
     prev.current = s;
     if (!on || !p || !s) return;
-    if (Object.keys(s.players).length > Object.keys(p.players).length) sfx.join();
-    if (s.phase === p.phase) return;
-    if (s.phase === "answer") sfx.fanfare();
-    if (s.phase === "answersIn") sfx.ding();
-    if (s.phase === "vote" || s.phase === "stageVote") sfx.reveal();
-    if (s.phase === "stageReveal") {
-      const q = s.stage?.prompt;
-      if (q?.sweep !== null && q?.sweep !== undefined) setTimeout(sfx.win, 1400);
-      else setTimeout(sfx.ding, 600);
-    }
-    if (s.phase === "reveal") {
-      const r = s.round!;
-      const m = r.matchups.find((x) => x.id === r.order[r.current]);
-      if (m?.result?.sweep !== null && m?.result?.sweep !== undefined) setTimeout(sfx.win, 1400);
-      else setTimeout(sfx.ding, 600);
-    }
-    if (s.phase === "scores") sfx.drumroll();
-  }, [s, on]);
+    for (const c of cuesFor(p, s, now())) playCue(c.cue, 0, c.n);
+  }, [s, now, on]);
+
+  // One track, looping under the whole game.
+  const here = !!s;
+  useEffect(() => {
+    if (!on || !here) return;
+    startMusic();
+    return stopMusic;
+  }, [on, here]);
+
+  const from = s ? countdownFrom(s) : 0;
+  const deadline = s?.deadline ?? null;
+  useEffect(() => {
+    if (!on || !from || deadline === null) return;
+    let last = Infinity;
+    const t = setInterval(() => {
+      const left = Math.ceil((deadline - now()) / 1000); // the same number the ring shows
+      if (left === last) return;
+      last = left;
+      if (left < 1 || left > from) return;
+      hushMusic(true);
+      playCue("tick", 0, left);
+    }, 50);
+    return () => { clearInterval(t); hushMusic(false); };
+  }, [on, from, deadline, now]);
+}
+
+/** The chick on screen moves its beak through this, without re-rendering on every frame. */
+const beak: { el: HTMLElement | null } = { el: null };
+const setBeak = (el: HTMLElement | null) => { beak.el = el; };
+const moveBeak = (open: number) => beak.el?.style.setProperty("--talk", open.toFixed(2));
+
+/** The round's prompts, first to be voted on first. */
+const inPlayOrder = (s: GameView) => {
+  const { matchups, order } = s.round!;
+  const at = (id: number) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
+  return matchups.slice().sort((a, b) => at(a.id) - at(b.id)).map((m) => m.prompt);
+};
+
+/** Reads each prompt aloud as it comes up, and makes the lines ahead while people type. */
+function useAnnouncer(s: GameView | null, on: boolean) {
+  useEffect(() => { if (on) warmUpVoice(); }, [on]);
+
+  // The voting order is drawn when writing ends, so this runs again then to re-sort the queue.
+  const ahead = s?.phase === "answer" || s?.phase === "approving" || s?.phase === "answersIn";
+  const coming = !s || s.final ? "" : ahead && s.round ? JSON.stringify(inPlayOrder(s))
+    : s.phase === "stageAnswer" ? JSON.stringify(s.stage!.mine.map((q) => q.prompt)) : "";
+  useEffect(() => { if (on && coming) prepareLines(JSON.parse(coming)); }, [on, coming]);
+
+  const r = s?.round;
+  const line = !s ? null
+    : s.phase === "vote" && r ? r.matchups.find((m) => m.id === r.order[r.current])?.prompt ?? null
+    : s.phase === "stageVote" ? s.stage?.prompt?.prompt ?? null
+    : s.phase === "finalAnswer" ? s.final?.prompt ?? null
+    : null;
+  // The final gives people a minute to write, so its line can take longer to be made.
+  const patience = s?.phase === "finalAnswer" ? 12000 : 2500;
+  useEffect(() => {
+    if (!on || !line) return;
+    // After the new egg lands and its sound is out of the way.
+    const t = setTimeout(() => { announce(line, moveBeak, patience); }, 700);
+    return () => { clearTimeout(t); hush(); moveBeak(0); };
+  }, [on, line, patience]);
+}
+
+/** Music, announcer and volume, shown while the mouse moves. M also switches the music. */
+function SoundControls() {
+  const [prefs, setPrefs] = useState(soundPrefs);
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const wake = () => { setShown(true); clearTimeout(t); t = setTimeout(() => setShown(false), 3000); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "m" || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      setPrefs(setSoundPrefs({ music: !soundPrefs().music }));
+      wake();
+    };
+    wake();
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", key);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  return (
+    <div className={`sound-controls${shown ? "" : " away"}`}>
+      <button aria-pressed={prefs.music} onClick={() => setPrefs(setSoundPrefs({ music: !prefs.music }))}>
+        {prefs.music ? "Music on" : "Music off"}
+      </button>
+      <button aria-pressed={prefs.voice} onClick={() => {
+        setPrefs(setSoundPrefs({ voice: !prefs.voice }));
+        if (prefs.voice) hush(); else warmUpVoice();
+      }}>
+        {prefs.voice ? "Voice on" : "Voice off"}
+      </button>
+      <label>
+        Volume
+        <input type="range" min={0} max={100} value={Math.round(prefs.volume * 100)}
+          onChange={(e) => setPrefs(setSoundPrefs({ volume: Number(e.target.value) / 100 }))} />
+      </label>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ the cast
+
+/** Eggs shrink in steps as more people play. */
+const sizeFor = (n: number) => (n > 20 ? " crowd" : n > 12 ? " many" : n > 6 ? " some" : "");
+
+/** A player's egg with their name under it. */
+function Person({ p, mood = "idle", crown, tag, badge, className = "", delay = 0 }: {
+  p: Player; mood?: Mood; crown?: boolean; tag?: string; badge?: ReactNode; className?: string; delay?: number;
+}) {
+  return (
+    <div className={`person-egg ${p.connected || p.anon ? "" : "offline"} ${className}`} style={{ animationDelay: `${delay}s` }}>
+      <Egg id={p.id} color={p.color} mood={mood} crown={crown} />
+      {badge}
+      <span className="name">{p.name}</span>
+      {tag && <span className="tag">{tag}</span>}
+    </div>
+  );
+}
+
+/** Past these lengths, words get smaller so the screen still fits. */
+const LONG_PROMPT = 72;
+const LONG_ANSWER = 32;
+
+/** The chick, saying something. */
+function Says({ children, mood = "idle", long = false, className = "" }: { children: ReactNode; mood?: "idle" | "cheer" | "wait"; long?: boolean; className?: string }) {
+  return (
+    <div className={`says ${className}`}>
+      <Chick mood={mood} innerRef={setBeak} />
+      <div className={`bubble${long ? " long" : ""}`}>{children}</div>
+    </div>
+  );
+}
+
+function CodeEggs({ code }: { code: string }) {
+  return (
+    <div className="code-eggs" aria-label={code}>
+      {code.split("").map((c, i) => (
+        <span key={i} className="code-egg" style={{ animationDelay: `${0.15 + i * 0.1}s` }}><i>{c}</i></span>
+      ))}
+    </div>
+  );
+}
+
+function useQr(code: string, width: number) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const joinUrl = `${location.origin}/?code=${code}`;
+  useEffect(() => {
+    if (canvas.current) QRCode.toCanvas(canvas.current, joinUrl, { width, margin: 1, color: { dark: "#1d2547", light: "#fffaf0" } });
+  }, [joinUrl, width]);
+  return canvas;
 }
 
 // ------------------------------------------------------------------ lobby
 
 function Lobby({ s, code }: { s: GameView; code: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const joinUrl = `${location.origin}/?code=${code}`;
-  useEffect(() => {
-    if (canvas.current) QRCode.toCanvas(canvas.current, joinUrl, { width: 300, margin: 1, color: { dark: "#1d1340", light: "#ffffff" } });
-  }, [joinUrl]);
-
+  const canvas = useQr(code, 420);
   const players = contestants(s);
   const crowd = audience(s);
   const host = actingHost(s);
-  const size = players.length > 30 ? " crowd" : players.length > 10 ? " many" : "";
   const need = MIN_PLAYERS - players.length;
   const teams = s.settings.teamMode;
 
   return (
-    <>
-      <div className="tv-top">
-        <Logo size="calc(var(--u) * 5.4)" />
-      </div>
-      <div className="lobby-tv">
+    <div className="lobby-tv">
+      <div className="lobby-left">
+        <Logo size="calc(var(--u) * 8.2)" />
         <div className="card join-card">
-          <div className="label">JOIN AT</div>
-          <div className="url">{location.host}</div>
-          <div className="label" style={{ marginTop: "calc(var(--u) * 1)" }}>ROOM CODE</div>
-          <div className="code-tiles">{code.split("").map((c, i) => <span key={i}>{c}</span>)}</div>
           <canvas ref={canvas} />
-        </div>
-        <div className="roster">
-          <div className="roster-head">
-            <span>{players.length === 0 ? (teams ? "Teams" : "Players") : `${players.length} ${teams ? (players.length === 1 ? "team" : "teams") : players.length === 1 ? "player" : "players"}`}</span>
+          <div className="join-how">
+            <div className="label">Join at</div>
+            <div className="url">{location.host}</div>
+            <div className="label">Room code</div>
+            <CodeEggs code={code} />
           </div>
-          {players.length === 0 ? (
-            <div className="roster-empty">Waiting for the first {teams ? "team" : "player"}...</div>
-          ) : (
-            <div className={`roster-grid${size}`}>
-              {players.map((p, i) => (
-                <Sticker key={p.id} name={p.name} color={p.color} offline={!p.connected} tag={p.id === s.hostId ? "HOST" : undefined}
-                  className="pop" style={{ ["--tilt" as string]: `${((i * 37) % 7) - 3}deg` }} />
-              ))}
-            </div>
-          )}
-          {crowd.length > 0 && (
-            <div className="audience-row">
-              <span>Audience</span>
-              {crowd.map((p) => <Sticker key={p.id} name={p.name} color="#fff" offline={!p.connected} className="pop" />)}
-            </div>
-          )}
         </div>
       </div>
-      <div className="tv-foot">
-        <div className="status-pill">
-          {players.length === 0 ? "First to join is the host" : need > 0 ? <>Need <b>{need}</b> more to start</> : host ? <><b>{s.players[host].name}</b> starts the game</> : "Ready"}
+      <div className="roster">
+        <div className={`flock${sizeFor(players.length)}`}>
+          {players.map((p) => <Person key={p.id} p={p} className="hop-in" tag={p.id === s.hostId ? "Host" : undefined} />)}
         </div>
+        {crowd.length > 0 && (
+          <div className="audience-row">
+            <span>Audience</span>
+            {crowd.map((p) => <span key={p.id} className="chip in">{p.name}</span>)}
+          </div>
+        )}
+        <Says mood={need > 0 ? "wait" : "cheer"}>
+          {players.length === 0 ? `First ${teams ? "team" : "one"} in is the host!` : need > 0 ? <>Need <b>{need}</b> more to start!</> : host ? <><b>{s.players[host].name}</b> starts the game!</> : "Ready!"}
+        </Says>
       </div>
-    </>
+    </div>
   );
 }
-
 
 // ------------------------------------------------------------------ the game
 
@@ -186,40 +313,56 @@ function Game({ s, code, now }: { s: GameView; code: string; now: () => number }
   if (!r && !st) return null;
   const cur = r ? r.matchups.find((m) => m.id === r.order[r.current]) ?? null : null;
   const f = s.final;
+  const voting = s.phase === "vote" || s.phase === "reveal";
+  const staged = s.phase === "stageVote" || s.phase === "stageReveal";
+  const count = voting && r ? `${r.current + 1} of ${r.order.length}` : staged && st ? `${st.current + 1} of ${st.total}`
+    : s.phase === "finalVote" || s.phase === "finalReveal" ? "Final round" : null;
   return (
     <>
       <div className="tv-top">
-        <Logo size="calc(var(--u) * 3.6)" />
+        <Logo size="calc(var(--u) * 3.8)" />
+        {count && <div className="matchup-count">{count}</div>}
         <div className="room-chip">{location.host}<b>{code}</b></div>
       </div>
       {s.phase === "answer" && r && (
-        <Writing s={s} now={now} title={`ROUND ${r.n}`} sub={`${timesPoints(r.n)}Answer on your phone!`} done={r.done} />
+        <Writing key={`r${r.n}`} s={s} now={now} title={`Round ${r.n}`} sub={`${timesPoints(r.n)}Answer on your phone!`} done={r.done} />
       )}
       {s.phase === "stageAnswer" && st && (
-        <Writing s={s} now={now} title={`ROUND ${st.n}`} sub={`${timesPoints(st.n)}The players are writing...`} done={st.done} />
+        <Writing key={`s${st.n}`} s={s} now={now} title={`Round ${st.n}`} sub={`${timesPoints(st.n)}The players are writing...`} done={st.done} />
       )}
-      {(s.phase === "stageVote" || s.phase === "stageReveal") && st?.prompt && <StageFace s={s} now={now} key={st.prompt.id} />}
+      {staged && st?.prompt && <StageFace s={s} now={now} key={st.prompt.id} />}
       {s.phase === "finalAnswer" && f && (
-        <Writing s={s} now={now} title="FINAL ROUND" done={f.done} prompt={f.prompt}
+        <Writing key="final" s={s} now={now} title="Final round" done={f.done} prompt={f.prompt}
           sub={`${f.count > 1 ? "Three answers each!" : "Everyone answers!"} ${isStage(s)
             ? `Worth ${stageFinalPoints(s.settings).toLocaleString()} points.`
             : `${finalVotePoints(s.settings).toLocaleString()} points a vote.`}`} />
       )}
       {(s.phase === "finalVote" || s.phase === "finalReveal") && f && <FinalBoard s={s} now={now} />}
       {s.phase === "gameOver" && <Winner s={s} />}
-      {s.phase === "answersIn" && <Banner text="Answers are in!" />}
-      {s.phase === "approving" && <Banner text="Checking answers..." small={s.pending > 0 ? `${s.pending} to go` : undefined} />}
-      {(s.phase === "vote" || s.phase === "reveal") && cur && <Face s={s} m={cur} now={now} key={cur.id} />}
+      {(s.phase === "answersIn" || s.phase === "approving") && (
+        <Waiting text={s.phase === "answersIn" ? "Answers are in!" : "Checking answers..."} ready={s.phase === "answersIn"}
+          small={s.phase === "approving" && s.pending > 0 ? `${s.pending} to go` : undefined} />
+      )}
+      {voting && cur && <Duel s={s} m={cur} now={now} key={cur.id} />}
       {s.phase === "scores" && <Scores s={s} />}
     </>
   );
 }
 
-function Banner({ text, small }: { text: string; small?: string }) {
+/** Between writing and voting: a big egg about to hatch. */
+function Waiting({ text, small, ready }: { text: string; small?: string; ready: boolean }) {
   return (
-    <div className="banner-wrap">
-      <div className="banner pop">{text}</div>
-      {small && <div className="banner-small">{small}</div>}
+    <div className="waiting-egg">
+      <span className={`big-egg${ready ? " ready" : ""}`}>
+        <svg viewBox="0 0 100 120" aria-hidden="true">
+          <path d="M50 4C73 4 95 41 95 71C95 98 75 116 50 116C25 116 5 98 5 71C5 41 27 4 50 4Z" fill="#fffaf0" />
+          <path d="M50 4C73 4 95 41 95 71C95 98 75 116 50 116C38 116 27 112 19 105C62 112 86 84 78 46C74 26 64 10 50 4Z" fill="#1d2547" opacity="0.1" />
+          <path className="crackle" d="M30 20L40 34L33 44L48 54L42 66L56 74" fill="none" stroke="#1d2547" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" pathLength="100" />
+          <path className="crackle two" d="M82 52L70 58L74 70L60 78L66 92" fill="none" stroke="#1d2547" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" pathLength="100" />
+        </svg>
+      </span>
+      <div className="round-title pop">{text}</div>
+      {small && <div className="round-sub">{small}</div>}
     </div>
   );
 }
@@ -235,86 +378,102 @@ function Writing({ s, now, title, sub, done: doneIds, prompt }: {
   const left = useSeconds(s, now);
   const people = contestants(s);
   const done = new Set(doneIds);
-  const size = people.length > 20 ? " crowd" : people.length > 10 ? " many" : "";
   return (
     <div className="writing">
       <div className="writing-head">
-        <div>
-          <div className="round-title pop">{title}</div>
+        <div className="intro">
+          <div className="round-title">{title}</div>
           <div className="round-sub">{sub}</div>
         </div>
-        <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 11)" />
+        <EggTimer seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 11)" />
       </div>
-      {prompt && <div className="card prompt-card pop" style={{ flex: "none" }}><PromptText text={prompt} /></div>}
-      <div className={`roster-grid${size}`}>
+      {prompt && <Says className="late" long={prompt.length > LONG_PROMPT}><PromptText text={prompt} /></Says>}
+      <div className={`flock center late${sizeFor(people.length)}${prompt ? " short" : ""}`}>
         {people.map((p) => (
-          <span key={p.id} className={`sticker writer${done.has(p.id) ? " done" : ""}`} style={{ background: done.has(p.id) ? p.color : "#fff" }}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
-            {done.has(p.id) && <span className="check">✓</span>}
-          </span>
+          <Person key={p.id} p={p} mood={done.has(p.id) ? "happy" : "busy"} className={done.has(p.id) ? "sent" : ""}
+            badge={done.has(p.id) ? <span className="done-badge">✓</span> : <span className="dots"><i /><i /><i /></span>} />
         ))}
       </div>
     </div>
   );
 }
 
-/** One matchup: the prompt and two answers, then the votes, authors and points. */
-function Face({ s, m, now }: { s: GameView; m: MatchupView; now: () => number }) {
+/** The chick reads the prompt; the clock sits beside it. */
+function Ask({ s, now, prompt, voting }: { s: GameView; now: () => number; prompt: string; voting: boolean }) {
   const left = useSeconds(s, now);
-  const r = s.round!;
+  return (
+    <div className="ask">
+      <Says mood={voting ? "idle" : "cheer"} long={prompt.length > LONG_PROMPT}><PromptText text={prompt} /></Says>
+      <div className="face-timer">{voting && <EggTimer seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 9)" />}</div>
+    </div>
+  );
+}
+
+/** Voters waiting in a row; each hops up when their vote is in. */
+function Voters({ ids, voted, s }: { ids: string[]; voted: string[]; s: GameView }) {
+  const inn = new Set(voted);
+  const people = ids.map((id) => s.players[id]).filter(Boolean) as Player[];
+  return (
+    <div className={`voter-row${people.length > 10 ? " many" : ""}`}>
+      {people.map((p) => <Person key={p.id} p={p} mood={inn.has(p.id) ? "happy" : "idle"} className={inn.has(p.id) ? "in" : "out"} />)}
+    </div>
+  );
+}
+
+/** One matchup: two answers hatch, everyone votes, then the votes, authors and points. */
+function Duel({ s, m, now }: { s: GameView; m: MatchupView; now: () => number }) {
   const revealed = s.phase === "reveal" && !!m.result;
   const res = m.result;
   const counts = m.votes ? [m.votes[0].length, m.votes[1].length] : [0, 0];
   const total = counts[0] + counts[1];
   const winner = res ? (res.points[0] === res.points[1] ? null : res.points[0] > res.points[1] ? 0 : 1) : null;
-  const voters = m.voters.map((id) => s.players[id]).filter(Boolean) as Player[];
-  const voted = new Set(m.voted);
+  const sweep = revealed ? res?.sweep ?? null : null;
   return (
     <div className="face">
-      <div className="face-top">
-        <div className="matchup-count">{r.current + 1} / {r.order.length}</div>
-        <div className="card prompt-card pop"><PromptText text={m.prompt} /></div>
-        <div className="face-timer">{s.phase === "vote" && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
-      </div>
+      <Ask s={s} now={now} prompt={m.prompt} voting={s.phase === "vote"} />
       <div className="duel">
         {[0, 1].map((side) => {
           const text = m.answers?.[side] ?? null;
           const author = m.authors ? s.players[m.authors[side]] : null;
-          const pct = total ? Math.round((counts[side] / total) * 100) : 0;
           const won = revealed && winner === side;
+          const lost = revealed && winner !== null && !won;
+          const votes = (m.votes?.[side] ?? []).map((id) => s.players[id]).filter(Boolean) as Player[];
           return (
-            <div key={side} className={`answer-col side${side}${revealed ? (won ? " won" : winner === null ? "" : " lost") : ""}`}>
-              <div className={`card answer-card${text ? "" : " empty"}`}>
+            <div key={side} className={`answer-col side${side}${won ? " won" : lost ? " lost" : ""}`}>
+              <Hatch color={side ? "#c9bcff" : "#ffc9b8"} delay={side * 0.25} />
+              <div className={`answer-card${text ? "" : " empty"}${(text?.length ?? 0) > LONG_ANSWER ? " long" : ""}`} style={{ animationDelay: `${0.95 + side * 0.25}s` }}>
                 <span>{text ?? "(no answer)"}</span>
-                {revealed && res && !res.forfeit && total > 0 && <div className="pct">{pct}%</div>}
+                {revealed && res && !res.forfeit && total > 0 && <div className="pct"><CountUp to={Math.round((counts[side] / total) * 100)} wait={0.1} />%</div>}
               </div>
               {revealed && res && (
                 <div className="reveal-under">
-                  {author && <Sticker name={author.name} color={author.color} className="author" />}
-                  <div className="gain">+{res.points[side]}{m.help?.[side] && <span className="help-tag">HELP ME! ½</span>}</div>
-                  <div className="vote-chips">
-                    {(m.votes?.[side] ?? []).map((id) => s.players[id] && <span key={id} className="chip" style={{ background: s.players[id].color }}>{s.players[id].name}</span>)}
+                  <div className={`vote-eggs${votes.length > 6 ? " many" : votes.length > 4 ? " some" : ""}`}>
+                    {votes.map((p, i) => <Person key={p.id} p={p} mood="happy" delay={0.25 + i * Math.min(0.08, 0.7 / votes.length)} />)}
+                  </div>
+                  <div className="author-row">
+                    {author && <Person p={author} mood={won ? "win" : lost ? "sad" : "happy"} className="author" />}
+                    <div className="gain">+<CountUp to={res.points[side]} wait={1.4} ms={700} />{m.help?.[side] && <span className="help-tag">Help me! ½</span>}</div>
                   </div>
                 </div>
               )}
             </div>
           );
         })}
-        <div className="vs">VS</div>
+        {!revealed && <div className="vs">or</div>}
       </div>
-      {s.phase === "vote" && (
-        <div className="voter-row">
-          {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
-        </div>
-      )}
-      {revealed && res?.forfeit !== null && res?.forfeit !== undefined && <div className="stamp-wrap"><div className="stamp">NO ANSWER!</div></div>}
-      {revealed && res?.sweep !== null && res?.sweep !== undefined && (
-        <>
-          <div className="stamp-wrap"><div className="stamp sweep">CLEAN SWEEP!</div></div>
-          <Confetti x={res.sweep === 0 ? 28 : 72} y={45} count={110} />
-        </>
-      )}
+      {s.phase === "vote" && <Voters ids={m.voters} voted={m.voted} s={s} />}
+      {revealed && res?.forfeit !== null && res?.forfeit !== undefined && <div className="stamp-wrap"><div className="stamp">No answer!</div></div>}
+      {sweep !== null && <Sweep text="Clean sweep!" x={sweep === 0 ? 28 : 72} />}
     </div>
+  );
+}
+
+function Sweep({ text, x }: { text: string; x: number }) {
+  return (
+    <>
+      <div className="stamp-wrap"><div className="sweep"><FriedEgg /><span>{text}</span></div></div>
+      <Confetti x={x} y={45} count={110} />
+    </>
   );
 }
 
@@ -323,11 +482,8 @@ const FINAL_PAGE = 15;
 const FINAL_PAGE_MS = 6000;
 
 function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
-  const left = useSeconds(s, now);
   const f = s.final!;
   const revealed = s.phase === "finalReveal";
-  const voters = f.voters.map((id) => s.players[id]).filter(Boolean) as Player[];
-  const voted = new Set(f.voted);
   // Big games: more answers than fit, so the TV cycles through pages while people vote.
   const pages = Math.max(1, Math.ceil(f.entries.length / FINAL_PAGE));
   const [page, setPage] = useState(0);
@@ -339,33 +495,25 @@ function FinalBoard({ s, now }: { s: GameView; now: () => number }) {
   const paged = f.entries.length > FINAL_PAGE + 1;
   const showing = paged ? f.entries.slice(page * FINAL_PAGE, page * FINAL_PAGE + FINAL_PAGE) : f.entries;
   const n = paged ? FINAL_PAGE : showing.length;
-  const cols = n <= 4 ? n : n <= 8 ? 4 : n <= 12 ? 4 : 5;
+  const cols = n <= 4 ? n : n <= 12 ? 4 : 5;
   const size = n <= 4 ? "" : n <= 8 ? " m" : " s";
 
   return (
     <div className="face">
-      <div className="face-top">
-        <div className="matchup-count">FINAL</div>
-        <div className="card prompt-card pop"><PromptText text={f.prompt} /></div>
-        <div className="face-timer">{!revealed && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
-      </div>
+      <Ask s={s} now={now} prompt={f.prompt} voting={!revealed} />
       {revealed ? <FinalReveal s={s} /> : (
         <>
           <div className={`final-grid opts${size}`} key={page} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
             {showing.map((e, i) => (
-              <div key={e.key} className="card final-card" style={{ animationDelay: `${i * 0.04}s` }}>
+              <div key={e.key} className="card final-card" style={{ animationDelay: `${i * 0.06}s` }}>
                 <div className="final-line">{e.text}</div>
               </div>
             ))}
           </div>
           {paged && <div className="page-dots">{Array.from({ length: pages }, (_, i) => <i key={i} className={i === page ? "on" : ""} />)}</div>}
-          {s.settings.mode === "stage" ? (
-            <div className="vote-counter">{f.voteCount} <span>of {f.voterCount} voted</span></div>
-          ) : (
-            <div className="voter-row" style={{ marginTop: "auto" }}>
-              {voters.map((p) => <span key={p.id} className={`chip${voted.has(p.id) ? " in" : ""}`} style={{ background: voted.has(p.id) ? p.color : undefined }}>{p.name}</span>)}
-            </div>
-          )}
+          {s.settings.mode === "stage"
+            ? <div className="vote-counter">{f.voteCount} <span>of {f.voterCount} voted</span></div>
+            : <Voters ids={f.voters} voted={f.voted} s={s} />}
         </>
       )}
     </div>
@@ -382,14 +530,14 @@ function FinalReveal({ s }: { s: GameView }) {
   const totals = all.slice(0, 7);
   return (
     <div className="final-reveal">
-      <div className="final-best">
+      <div className={`final-best${best.length <= 6 ? " few" : ""}`}>
         {best.map((e, i) => {
           const author = e.author ? s.players[e.author] : null;
           return (
-            <div key={e.key} className={`card final-card${top > 0 && e.votes === top ? " best" : ""}`} style={{ animationDelay: `${(best.length - i) * 0.08}s` }}>
+            <div key={e.key} className={`card final-card${top > 0 && e.votes === top ? " best" : ""}`} style={{ animationDelay: `${(best.length - i) * 0.14}s` }}>
               <div className="final-line">{e.text}</div>
               <div className="final-foot">
-                {author && <Sticker name={author.name} color={author.color} />}
+                {author && <span className="who"><Egg id={author.id} color={author.color} mood={e.votes === top && top > 0 ? "win" : "idle"} />{author.name}</span>}
                 <span className="final-votes">{e.votes} {e.votes === 1 ? "vote" : "votes"}{e.help && " · ½"}</span>
               </div>
             </div>
@@ -402,11 +550,11 @@ function FinalReveal({ s }: { s: GameView }) {
           const p = s.players[t.id];
           if (!p) return null;
           return (
-            <div key={t.id} className="total-row" style={{ animationDelay: `${0.6 + i * 0.08}s` }}>
-              <Sticker name={p.name} color={p.color} />
+            <div key={t.id} className="total-row" style={{ animationDelay: `${1.2 + i * 0.1}s` }}>
+              <span className="who"><Egg id={p.id} color={p.color} mood={i === 0 ? "win" : "idle"} />{p.name}</span>
               <span className="spacer" />
               <span className="total-votes">{t.votes}</span>
-              <span className="total-points">+{t.points}</span>
+              <span className="total-points">+<CountUp to={t.points} wait={1.3 + i * 0.1} /></span>
             </div>
           );
         })}
@@ -422,110 +570,120 @@ function Winner({ s }: { s: GameView }) {
   return (
     <div className="winner-screen">
       <div className="winner-left">
-        <div className="round-title pop">{winners.length > 1 ? "WINNERS!" : "WINNER!"}</div>
-        <div className="winner-names">
+        <div className="round-title pop">{winners.length > 1 ? "Winners!" : "Winner!"}</div>
+        <div className={`podium${winners.length > 2 ? " crammed" : ""}`}>
           {winners.map((w) => (
-            <span key={w.id} className="sticker winner-sticker" style={{ background: w.color }}>{w.name}</span>
+            <div key={w.id} className="champ">
+              <Hatch color="#ffc531" />
+              <Person p={w} mood="win" crown />
+            </div>
           ))}
         </div>
-        <div className="winner-score">{winners[0]?.score ?? 0} points</div>
+        <div className="winner-score"><CountUp to={winners[0]?.score ?? 0} wait={1.2} ms={1400} /> points</div>
       </div>
-      <ScoreList list={list} />
-      <Confetti x={25} y={35} count={140} />
+      <ScoreList list={list.map((p) => ({ ...p, was: p.score }))} />
+      <Confetti x={25} y={40} count={150} />
     </div>
   );
 }
 
 function Scores({ s }: { s: GameView }) {
-  const r = (s.stage ?? s.round)!;
-  const list = ranked(contestants(s));
+  const gained = (s.stage ?? s.round)!.gained;
+  const list = ranked(contestants(s)).map((p) => ({ ...p, was: p.score - (gained[p.id] ?? 0) }));
   return (
     <div className="scores">
-      <div className="round-title pop">SCORES</div>
-      <ScoreList list={list} gained={r.gained} />
+      <div className="round-title pop">Scores</div>
+      <ScoreList list={list} race />
     </div>
   );
 }
 
-function ScoreList({ list, gained }: { list: (Player & { place: number })[]; gained?: Record<string, number> }) {
+/**
+ * The standings. In a race, everyone starts in last round's order with last round's score;
+ * the bars run to their new length, then the rows trade places.
+ */
+function ScoreList({ list, race = false }: { list: (Player & { place: number; was: number })[]; race?: boolean }) {
+  const [step, setStep] = useState(race && !calm() ? 0 : 2);
+  useEffect(() => {
+    if (!race || calm()) return;
+    const a = setTimeout(() => setStep(1), 900);
+    const b = setTimeout(() => setStep(2), 2300);
+    return () => { clearTimeout(a); clearTimeout(b); };
+  }, [race]);
   const top = Math.max(1, ...list.map((p) => p.score));
-  const twoCols = list.length > 10;
+  const before = list.slice().sort((a, b) => b.was - a.was).map((p) => p.id);
+  const two = list.length > 10;
+  const rows = two ? Math.ceil(list.length / 2) : list.length;
   return (
-    <div className="scores-wrap">
-      <div className={`score-list${twoCols ? " two" : ""}`} style={{ ["--rows" as string]: Math.ceil(list.length / 2) }}>
-        {list.map((p, i) => (
-          <div key={p.id} className="score-row" style={{ animationDelay: `${0.15 + (list.length - i) * 0.06}s` }}>
-            <span className="place">{p.place}</span>
-            <span className="bar-track">
-              <span className="bar" style={{ width: `${Math.max(4, (p.score / top) * 100)}%`, background: p.color }}>
+    <div className={`score-list${two ? " two" : ""}`} style={{ ["--rows" as string]: rows }}>
+      {/* Rows keep their place in the page (by id) and only move with transforms, so they glide. */}
+      {list.slice().sort((a, b) => (a.id < b.id ? -1 : 1)).map((p) => {
+        const at = step === 2 ? list.indexOf(p) : before.indexOf(p.id);
+        const score = step ? p.score : p.was;
+        const gain = p.score - p.was;
+        return (
+          <div key={p.id} className="score-row" style={{ transform: `translate(${two && at >= rows ? "calc(100% + var(--gutter))" : "0px"}, ${(at % rows) * 100}%)` }}>
+            <span className="place">{step === 2 ? p.place : ""}</span>
+            <span className="lane">
+              <span className="bar" style={{ width: `${Math.max(14, (score / top) * 100)}%`, background: p.color }}>
                 <span className="bar-name">{p.name}</span>
+                <Egg id={p.id} color={p.color} mood={step === 2 && p.place === 1 ? "win" : step === 1 ? "happy" : "idle"} crown={step === 2 && p.place === 1} />
               </span>
             </span>
-            <span className="score-num">{p.score}</span>
-            <span className="score-gain">{gained?.[p.id] ? `+${gained[p.id]}` : ""}</span>
+            <span className="score-num"><CountUp from={p.was} to={score} ms={1200} /></span>
+            {race && <span className="score-gain">{gain > 0 && step > 0 ? `+${gain.toLocaleString()}` : ""}</span>}
           </div>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
 
 // ------------------------------------------------------------------ stage show
 
-function useQr(code: string, width: number) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const joinUrl = `${location.origin}/?code=${code}`;
-  useEffect(() => {
-    if (canvas.current) QRCode.toCanvas(canvas.current, joinUrl, { width, margin: 1, color: { dark: "#1d1340", light: "#ffffff" } });
-  }, [joinUrl, width]);
-  return canvas;
-}
-
 function StageLobby({ s, code }: { s: GameView; code: string }) {
-  const canvas = useQr(code, 420);
+  const canvas = useQr(code, 480);
   const onStage = contestants(s);
   const volunteers = Object.values(s.players).filter((p) => p.audience && p.volunteer);
   return (
-    <>
-      <div className="tv-top">
-        <Logo size="calc(var(--u) * 5.4)" />
-        <div className="crowd-count"><b>{s.audienceOnline}</b> in the audience</div>
-      </div>
-      <div className="stage-lobby">
-        <div className="card stage-join">
+    <div className="lobby-tv stage">
+      <div className="lobby-left">
+        <Logo size="calc(var(--u) * 7)" />
+        <div className="card join-card">
           <canvas ref={canvas} />
-          <div className="stage-join-text">
+          <div className="join-how">
             <div className="big-scan">Scan to vote!</div>
-            <div className="label">OR GO TO</div>
+            <div className="label">Or go to</div>
             <div className="url">{location.host}</div>
-            <div className="label">AND ENTER</div>
-            <div className="code-tiles">{code.split("").map((c, i) => <span key={i}>{c}</span>)}</div>
+            <div className="label">And enter</div>
+            <CodeEggs code={code} />
           </div>
         </div>
-        <div className="stage-cast">
-          <div className="roster-head"><span>Playing tonight</span></div>
-          {onStage.length === 0 ? <div className="roster-empty">The host picks 2 to 4 players...</div> : (
-            <div className="cast-row">
-              {onStage.map((p, i) => <Sticker key={p.id} name={p.name} color={p.color} className="pop cast" style={{ ["--tilt" as string]: `${i % 2 ? 3 : -3}deg` }} />)}
-            </div>
-          )}
-          {volunteers.length > 0 && (
-            <div className="audience-row">
-              <span>Want to play:</span>
-              {volunteers.map((p) => <Sticker key={p.id} name={p.name} color="#fff" className="pop" />)}
-            </div>
-          )}
-        </div>
       </div>
-    </>
+      <div className="roster">
+        <div className="crowd-count"><b>{s.audienceOnline}</b> in the audience</div>
+        <div className="flock">
+          {onStage.map((p) => <Person key={p.id} p={p} className="hop-in" />)}
+        </div>
+        {volunteers.length > 0 && (
+          <div className="audience-row">
+            <span>Want to play</span>
+            {volunteers.map((p) => <span key={p.id} className="chip in">{p.name}</span>)}
+          </div>
+        )}
+        <Says mood={onStage.length ? "cheer" : "wait"}>{onStage.length ? "Playing tonight!" : "The host picks 2 to 4 players!"}</Says>
+      </div>
+    </div>
   );
 }
 
 /** Stage shows keep a way in on screen the whole game. */
 function JoinCorner({ s, code }: { s: GameView; code: string }) {
   const canvas = useQr(code, 220);
+  // Results reach the bottom corner, so then it moves up to where the clock was.
+  const up = s.phase === "stageReveal" || s.phase === "finalReveal";
   return (
-    <div className="join-corner">
+    <div className={`join-corner${up ? " up" : ""}`}>
       <canvas ref={canvas} />
       <div>
         <div className="jc-code">{code}</div>
@@ -537,10 +695,10 @@ function JoinCorner({ s, code }: { s: GameView; code: string }) {
 }
 
 const LETTERS = ["A", "B", "C", "D"];
+const SHELLS = ["#ffc9b8", "#c9bcff", "#c6eab0", "#b9dcff"];
 
 /** One stage prompt: the answers lettered A-D, then vote shares, authors and points. */
 function StageFace({ s, now }: { s: GameView; now: () => number }) {
-  const left = useSeconds(s, now);
   const st = s.stage!;
   const q = st.prompt!;
   const revealed = s.phase === "stageReveal";
@@ -549,29 +707,26 @@ function StageFace({ s, now }: { s: GameView; now: () => number }) {
   const sweep = revealed && q.sweep !== null ? q.answers[q.sweep] : null;
   return (
     <div className="face">
-      <div className="face-top">
-        <div className="matchup-count">{st.current + 1} / {st.total}</div>
-        <div className="card prompt-card pop"><PromptText text={q.prompt} /></div>
-        <div className="face-timer">{!revealed && <TimerRing seconds={left} total={(s.clockMs ?? 1) / 1000} size="calc(var(--u) * 8)" />}</div>
-      </div>
-      <div className={`stage-answers n${q.answers.length}`}>
+      <Ask s={s} now={now} prompt={q.prompt} voting={!revealed} />
+      <div className={`duel stage n${q.answers.length}`}>
         {q.answers.map((a, i) => {
           const author = a.author ? s.players[a.author] : null;
           const won = revealed && top > 0 && a.votes === top;
           return (
-            <div key={a.key} className={`stage-col c${a.key}${revealed ? (won ? " won" : " lost") : ""}`} style={{ animationDelay: `${0.2 + i * 0.2}s` }}>
-              <div className="card stage-card">
+            <div key={a.key} className={`answer-col side${a.key}${revealed ? (won ? " won" : " lost") : ""}`}>
+              <Hatch color={SHELLS[a.key]} delay={i * 0.2} />
+              <div className={`answer-card${a.text.length > LONG_ANSWER ? " long" : ""}`} style={{ animationDelay: `${0.95 + i * 0.2}s` }}>
                 <span className="letter-badge">{LETTERS[a.key]}</span>
                 <span className="stage-text">{a.text}</span>
                 {revealed && <div className="share-bar"><i style={{ width: `${pct(a)}%` }} /></div>}
               </div>
               {revealed && (
                 <div className="reveal-under">
-                  <div className="share-line">
-                    <span className="share-num">{pct(a)}%</span>
-                    <span className="gain">+{a.points ?? 0}{a.help && <span className="help-tag">HELP ME! ½</span>}</span>
+                  <div className="share-num"><CountUp to={pct(a)} wait={0.2} />%</div>
+                  <div className="author-row">
+                    {author && <Person p={author} mood={won ? "win" : "sad"} className="author" />}
+                    <div className="gain">+<CountUp to={a.points ?? 0} wait={1.4} ms={700} />{a.help && <span className="help-tag">Help me! ½</span>}</div>
                   </div>
-                  {author && <Sticker name={author.name} color={author.color} className="author" />}
                 </div>
               )}
             </div>
@@ -579,12 +734,7 @@ function StageFace({ s, now }: { s: GameView; now: () => number }) {
         })}
       </div>
       {!revealed && <div className="vote-counter">{q.voteCount} <span>of {q.voterCount} voted</span></div>}
-      {sweep && (
-        <>
-          <div className="stamp-wrap"><div className="stamp sweep">{sweep.votes === q.total ? "CLEAN SWEEP!" : "LANDSLIDE!"}</div></div>
-          <Confetti x={(100 / q.answers.length) * (sweep.key + 0.5)} y={45} count={110} />
-        </>
-      )}
+      {sweep && <Sweep text={sweep.votes === q.total ? "Clean sweep!" : "Landslide!"} x={(100 / q.answers.length) * (sweep.key + 0.5)} />}
     </div>
   );
 }

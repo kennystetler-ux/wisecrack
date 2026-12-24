@@ -6,6 +6,8 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 
 - [ ] Laptop plugged into the TV. Open **wisecrack.kennystetler.com/tv** and make it full screen
       (Chrome: View → Enter Full Screen). Click the screen once so sound turns on.
+- [ ] Do that a few minutes early the first time: the announcer's voice (92 MB) downloads once per computer.
+- [ ] Music plays and loops with no bump. Move the mouse for **Music**, **Voice** and **Volume**; **M** toggles music.
 - [ ] At **/admin**, check the bank has enough prompts: for 4 players you need at least
       4 per round and 1 final (more is better: no repeats on Play Again).
 - [ ] Gather 4 phones, ideally an old iPhone and an Android among them. Wi-Fi or cellular both work.
@@ -13,7 +15,7 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 ## Joining
 
 - [ ] Phone 1 scans the QR code. Phone 2 types the address and the room code by hand.
-      Names pop onto the TV; phone 1 shows **HOST**.
+      An egg hops onto the TV for each; the same egg shows on that phone.
 - [ ] Phone 3 tries the **same name** as phone 2: it's refused and asked for another.
 - [ ] Phone 3 tries a name with a **rude word**: refused.
 - [ ] Phone 4 joins. Host opens **Settings**: approval **On**, ages **All ages**. Tap through
@@ -23,15 +25,16 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 
 ## Round 1
 
-- [ ] Host taps **START**. Each phone gets 2 prompts; the TV shows names lighting up with ✓.
+- [ ] Host taps **Start**. Each phone gets 2 prompts; the TV's eggs think, then cheer with a ✓.
 - [ ] One player types a **rude word**: the phone says to keep it family-friendly and keeps the text.
-- [ ] One player taps **HELP ME!** on a prompt.
+- [ ] One player taps **Help me!** on a prompt.
 - [ ] **Lock a phone** for 30 seconds mid-answer, then unlock it: it should be right back where it was.
-- [ ] Host's phone shows **Check answers**. **Replace** one answer, then tap **LOOK GOOD**.
+- [ ] Host's phone shows **Check answers**. **Replace** one answer, then tap **All ... look good**.
       The TV shows "Checking answers..." until you do.
+- [ ] The announcer reads each prompt aloud as voting starts, and its beak moves.
 - [ ] Each matchup: the two writers see "That's yours up there!", everyone else votes.
-      The TV reveals percentages, who wrote what, and points. Watch for a **CLEAN SWEEP!**
-- [ ] The Help me! answer shows **HELP ME! ½** at its reveal.
+      The TV reveals percentages, who wrote what, and points. Watch for a **Clean sweep!**
+- [ ] The Help me! answer shows **Help me! ½** at its reveal.
 
 ## Curveballs (any time in round 2)
 
@@ -39,15 +42,15 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 - [ ] **New browser:** on one phone, open the site in a private tab, join with the **same name**:
       it takes over that player's seat and score; the old tab says it moved.
 - [ ] **Host's phone locked:** lock the host's phone during a reveal. Another phone gets the host buttons
-      (NEXT); unlock and the host gets them back.
+      (**Next**); unlock and the host gets them back.
 
 ## Round 2, final, winner
 
 - [ ] Round 2 says **Double points!** and points are doubled.
 - [ ] The final screen says how much each vote is worth (1,000 with 2 rounds).
-- [ ] Final round: everyone answers the same prompt with 3 answers. Try **HELP ME!** with one line filled.
-- [ ] Final vote: pick 3 (not your own), **SEND VOTES**. The reveal sorts by votes.
-- [ ] Winner screen with confetti and standings. Host taps **PLAY AGAIN**: the audience
+- [ ] Final round: everyone answers the same prompt with 3 answers. Try **Help me!** with one line filled.
+- [ ] Final vote: pick 3 (not your own), **Send votes**. The reveal sorts by votes.
+- [ ] Winner screen with confetti and standings. Host taps **Play again**: the audience
       phone becomes a player, scores reset, and new prompts come up.
 
 ## Admin

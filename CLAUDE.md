@@ -66,9 +66,30 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
 - Design for up to ~30 players. No player cap besides a 100-person safety limit.
 - Old phones: build targets Safari 13 / Chrome 80. Avoid `structuredClone`, `.at()`,
   `crypto.randomUUID` in client code. Big buttons, large type.
-- Visual style is our own bright sticker look. Mechanics follow the classic
+- Visual style is our own egg look (see "Look, music and announcer"). Mechanics follow the classic
   answer-and-vote party format, but never its name, logo, characters or art; a 100%
-  sweep is "CLEAN SWEEP!".
+  sweep is "Clean sweep!" on a fried egg.
+
+## Look, music and announcer (TV)
+
+- Everything hatches: robin's-egg background, shell-white cards with a soft shaded belly
+  (no outlines), yolk for what matters, tomato for the clock. `web/src/common/egg.tsx` draws the
+  cast in SVG: a player's egg comes from their id and color, so the TV and their phone match.
+  One background all game; the owner doesn't want full-screen color changes or helper sublines.
+- Sizes on the TV are in `--u` (1% of a 16:9 frame). Eggs, prompts and answers step down in size
+  as people or words are added (`sizeFor`, `LONG_PROMPT`, `LONG_ANSWER` in `tv.tsx`).
+- Animate transform and opacity only. `prefers-reduced-motion` swaps it all for fades (end of
+  `style.css`), so a new looping or bouncing animation needs a line there.
+- Music: one track per game, chosen by the owner (this one: "Buant Boardgame Swing"; Reprise! has
+  "Boardgame Bounce"). `scripts/make-loops.py` finds loop points and bakes the crossfade; the
+  points live in `TRACK` in `common/sound.ts`. Effects are synthesized; which one plays when is
+  `common/cues.ts` (pure, tested).
+- Announcer (`common/voice.ts`): reads each prompt when voting starts, and the final's prompt as
+  it appears. Kokoro (open source) runs in a worker in the TV's browser, so no server, key or
+  cost, and prompts never leave the TV. The model (92 MB, Hugging Face; its runtime from jsDelivr)
+  downloads once per browser. Lines are made while people type; if one isn't ready in 2.5 s, the
+  browser's own voice reads it. The owner picked the "santa" voice at `lift` 1.12.
+- Move the mouse on the TV for Music, Voice and Volume; M toggles the music.
 
 ## Stage show (`settings.mode === "stage"`)
 

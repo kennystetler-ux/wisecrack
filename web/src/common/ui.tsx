@@ -1,48 +1,62 @@
 // Small pieces shared by the TV and the phones.
-import { useMemo, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { splitBlanks } from "../../../shared/prompts";
 
+/** The name, cracked in two along a zigzag. */
 export function Logo({ size }: { size: number | string }) {
   return (
-    <h1 className="logo" style={{ fontSize: size }}>
-      WISECRACK<span className="bang">!</span>
+    <h1 className="logo" style={{ fontSize: size }} aria-label="Wisecrack!">
+      <span className="half low" aria-hidden="true">Wisecrack!</span>
+      <span className="half top" aria-hidden="true">Wisecrack!</span>
     </h1>
   );
 }
 
-/** A name on a colored sticker. */
-export function Sticker({ name, color, offline = false, tag, className = "", style }: {
-  name: string; color: string; offline?: boolean; tag?: string; className?: string; style?: CSSProperties;
-}) {
-  return (
-    <span className={`sticker${offline ? " offline" : ""} ${className}`} style={{ background: color, ...style }}>
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{name}</span>
-      {tag && <span className="tag">{tag}</span>}
-    </span>
-  );
+/** Whether this screen asked for less motion. */
+export const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Counts up to a number after a pause. */
+export function CountUp({ to, from = 0, wait = 0, ms = 900 }: { to: number; from?: number; wait?: number; ms?: number }) {
+  const [n, setN] = useState(() => (calm() ? to : from));
+  useEffect(() => {
+    if (calm()) { setN(to); return; }
+    let frame = 0;
+    const t0 = performance.now() + wait * 1000;
+    const step = (t: number) => {
+      const k = Math.max(0, Math.min(1, (t - t0) / ms));
+      setN(Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    // A screen in the background doesn't draw frames; land on the number anyway.
+    const land = setTimeout(() => setN(to), wait * 1000 + ms + 80);
+    return () => { cancelAnimationFrame(frame); clearTimeout(land); };
+  }, [to, from, wait, ms]);
+  return <>{n.toLocaleString()}</>;
 }
 
-/** A countdown ring for the TV. */
-export function TimerRing({ seconds, total, size }: { seconds: number; total: number; size: string }) {
+/** An egg timer: the yolk drains as the clock runs down. */
+export function EggTimer({ seconds, total, size }: { seconds: number; total: number; size: string }) {
   const frac = total > 0 ? Math.max(0, Math.min(1, seconds / total)) : 0;
-  const r = 42;
-  const c = 2 * Math.PI * r;
   const low = seconds <= 5;
   return (
     <div className={`timer${low ? " low" : ""}`} style={{ width: size, height: size }}>
-      <svg viewBox="0 0 100 100">
-        <circle cx="50" cy="50" r="47" fill="#fff" stroke="#1d1340" strokeWidth="5" />
-        <circle cx="50" cy="50" r={r} fill="none" stroke="#eee8ff" strokeWidth="9" />
-        <circle cx="50" cy="50" r={r} fill="none" stroke={low ? "#ff4d6d" : "#2ec4b6"} strokeWidth="9"
-          strokeDasharray={c} strokeDashoffset={c * (1 - frac)} strokeLinecap="round" transform="rotate(-90 50 50)"
-          style={{ transition: "stroke-dashoffset 0.25s linear" }} />
+      <svg viewBox="0 0 100 120">
+        <defs><clipPath id="timer-egg"><path d="M50 12C69 12 87 43 87 69C87 91 71 107 50 107C29 107 13 91 13 69C13 43 31 12 50 12Z" /></clipPath></defs>
+        <path d="M50 2C75 2 97 40 97 70C97 99 76 118 50 118C24 118 3 99 3 70C3 40 25 2 50 2Z" fill="#fffaf0" />
+        <g clipPath="url(#timer-egg)">
+          <rect width="100" height="120" fill="#ece3d2" />
+          <g className="yolk" style={{ transform: `translateY(${(1 - frac) * 96}px)` }}>
+            <path d="M-60 14Q-45 6 -30 14T0 14T30 14T60 14T90 14T120 14T150 14T180 14V130H-60Z" fill={low ? "#f4553d" : "#ffc531"} />
+          </g>
+        </g>
       </svg>
       <div className="num">{Math.ceil(seconds)}</div>
     </div>
   );
 }
 
-const CONFETTI_COLORS = ["#ffd23f", "#2ec4b6", "#ff4d6d", "#3a86ff", "#8338ec", "#ffffff"];
+const CONFETTI_COLORS = ["#ffc531", "#f4553d", "#fffaf0", "#8f7bea", "#2e9e6b", "#fffaf0"];
 
 /** A burst of confetti from a point (percentages of the layer). */
 export function Confetti({ x = 50, y = 40, count = 80, colors = CONFETTI_COLORS }: {
