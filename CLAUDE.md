@@ -136,3 +136,8 @@ the screens from server deadlines; one alarm, never in the past; one row per rea
 change. Living rooms over `BIG_ROOM` people batch votes and answers (`BIG_ROOM_FLUSH_MS`);
 smaller ones update at once. When the server is done with a screen it sends `closed` and the screen
 closes its own end (a server-started close leaves sockets half-closed).
+
+## Hosting passcode
+
+Opening a room needs the host pass from the lobby at play.kennystetler.com (`worker/lobby.ts` asks it).
+Joining is open to anyone. `npm run dev` leaves hosting open (`OPEN_HOSTING`); never set that on the live site.

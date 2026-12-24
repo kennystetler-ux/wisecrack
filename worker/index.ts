@@ -5,8 +5,9 @@ import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import { DEFAULT_SETTINGS, STAGE_PROMPTS, type Action, type GameState, type Prompt } from "../shared/types";
+import { refuseHost, type LobbyEnv } from "./lobby";
 
-export interface Env {
+export interface Env extends LobbyEnv {
   ROOMS: DurableObjectNamespace<Room>;
   DB: D1Database;
   ADMIN_PASSWORD?: string;
@@ -384,6 +385,8 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
+      const refused = await refuseHost(request, env);
+      if (refused) return refused;
       for (let i = 0; i < 8; i++) {
         const code = randomCode();
         if (await roomStub(env, code).init(code)) return json({ code });

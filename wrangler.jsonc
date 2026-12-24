@@ -19,6 +19,8 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "wisecrack", "database_id": "0a2c0b1b-9387-44f8-89e4-0cac80e87f89", "migrations_dir": "migrations" }
   ],
+  // The lobby keeps the host passcode (worker/lobby.ts).
+  "services": [{ "binding": "LOBBY", "service": "play-lobby" }],
   "observability": { "enabled": true },
   // Served at wisecrack.kennystetler.com (Cloudflare creates the DNS record on deploy).
   "routes": [{ "pattern": "wisecrack.kennystetler.com", "custom_domain": true }]

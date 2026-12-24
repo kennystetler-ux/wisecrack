@@ -37,10 +37,11 @@ function TvApp() {
     }
     let gone = false;
     fetch("/api/rooms", { method: "POST" })
-      .then((r) => r.json() as Promise<{ code?: string; error?: string }>)
-      .then((d: { code?: string; error?: string }) => {
+      .then((r) => r.json() as Promise<{ code?: string; error?: string; lobby?: string }>)
+      .then((d) => {
         if (gone) return;
         if (d.code) setCode(d.code);
+        else if (d.lobby) location.replace(d.lobby);
         else setErr(d.error ?? "Couldn't make a room.");
       })
       .catch(() => !gone && setErr("Can't reach the game server."));
