@@ -8,7 +8,6 @@ import { DEFAULT_SETTINGS, STAGE_PROMPTS, type Action, type GameState, type Prom
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
-  ASSETS: Fetcher;
   DB: D1Database;
   ADMIN_PASSWORD?: string;
 }
@@ -26,7 +25,12 @@ const UNSAVED = new Set<Action["type"]>(["connect", "disconnect"]);
  * room of hundreds re-sends the game about once a second instead of once per tap.
  */
 const CROWD_FLUSH_MS = 1000;
-const CROWD_ACTIONS = new Set<Action["type"]>(["join", "connect", "disconnect", "stageVote", "finalVote"]);
+/** Big living rooms batch the same way, but quicker. Smaller rooms always update at once. */
+const BIG_ROOM = 20;
+const BIG_ROOM_FLUSH_MS = 250;
+const CROWD_ACTIONS = new Set<Action["type"]>([
+  "join", "connect", "disconnect", "stageVote", "finalVote", "vote", "answer", "finalAnswer",
+]);
 /** Close codes 4000-4998 tell a screen to stop reconnecting. */
 const CLOSE_ROOM_GONE = 4004;
 
@@ -54,7 +58,7 @@ export class Room extends DurableObject<Env> {
   private lastActivity = Date.now();
   /** The alarm time currently set in storage, so an unchanged alarm isn't written again. */
   private alarmAt: number | null = null;
-  /** A batched save and broadcast is waiting (stage-show crowd actions). */
+  /** A batched save and broadcast is waiting (crowd actions). */
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
 
@@ -273,13 +277,15 @@ export class Room extends DurableObject<Env> {
     this.game = result.state;
     if (action.type !== "tick" && action.type !== "disconnect") this.lastActivity = now;
     // A crowd action that didn't move the game on: answer the phone now, batch the rest.
-    if (isStage(this.game) && CROWD_ACTIONS.has(action.type) && before.phase === this.game.phase) {
+    const wait = isStage(this.game) ? CROWD_FLUSH_MS : Object.keys(this.game.players).length > BIG_ROOM ? BIG_ROOM_FLUSH_MS : 0;
+    const sameMoment = before.phase === this.game.phase && nextDeadline(before) === nextDeadline(this.game);
+    if (wait && sameMoment && CROWD_ACTIONS.has(action.type)) {
       if (ws) {
         const att = ws.deserializeAttachment() as Attachment | null;
         if (att) this.sendState(ws, att);
       }
       if (!UNSAVED.has(action.type)) this.dirty = true;
-      this.flushTimer ??= setTimeout(() => void this.flush(), CROWD_FLUSH_MS);
+      this.flushTimer ??= setTimeout(() => void this.flush(), wait);
       return;
     }
     this.cancelFlush();
@@ -322,7 +328,10 @@ export class Room extends DurableObject<Env> {
     // never "now": an alarm in the past fires immediately and would loop.
     if (cleanup <= now) cleanup = now + IDLE_CLEANUP_MS;
     const target = due !== null ? Math.max(now + 50, Math.min(due, cleanup)) : cleanup;
-    if (target === this.alarmAt) return;
+    // The idle check moves later with every tap. An alarm that's a bit early just looks
+    // again, so it is left alone instead of writing a row per tap.
+    const soonEnough = due === null && this.alarmAt !== null && this.alarmAt > now + IDLE_CLEANUP_MS / 2;
+    if (target === this.alarmAt || soonEnough) return;
     this.alarmAt = target;
     await this.ctx.storage.setAlarm(target);
   }
@@ -406,6 +415,7 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
-    return env.ASSETS.fetch(request);
+    // Pages and files are served before this Worker runs, so anything else doesn't exist.
+    return new Response("Not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

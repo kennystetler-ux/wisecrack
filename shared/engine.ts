@@ -564,7 +564,7 @@ function visiblePlayers(s: GameState, viewer: string): GameState["players"] {
 export function viewFor(s: GameState, viewer: string): GameView {
   const { seed: _seed, rng: _rng, deck: _deck, seen: _seen, round, stage, final, ...rest } = s;
   const review = pendingReview(s);
-  const crowd = audience(s);
+  const crowd = Object.values(s.players).filter((p) => p.audience);
   return {
     ...rest,
     players: visiblePlayers(s, viewer),
@@ -615,7 +615,9 @@ function roundView(s: GameState, viewer: string): RoundView {
   const r = s.round!;
   const cur = currentMatchup(s);
   const answering = s.phase === "answer";
-  const matchups: MatchupView[] = r.matchups.map((m) => {
+  // A phone only ever shows the current matchup; the TV also reads the other prompts ahead.
+  const sent = viewer === "tv" ? r.matchups : r.matchups.filter((m) => m.id === r.order[r.current]);
+  const matchups: MatchupView[] = sent.map((m) => {
     const isCur = !!cur && cur.id === m.id && (s.phase === "vote" || s.phase === "reveal");
     const side = m.authors.indexOf(viewer);
     const myVote = m.votes[viewer];

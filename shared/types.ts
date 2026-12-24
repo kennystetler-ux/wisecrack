@@ -302,6 +302,7 @@ export interface RoundView {
   mult: number;
   order: number[];
   current: number;
+  /** The TV gets every matchup (it reads the prompts ahead); a phone gets only the current one. */
   matchups: MatchupView[];
   /** Contestants who've answered everything. */
   done: string[];

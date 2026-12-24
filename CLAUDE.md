@@ -133,5 +133,6 @@ Daily caps reset 00:00 UTC: 100k DO requests, 100k DO rows written, 13,000 GB-s,
 100k Worker requests; incoming WebSocket messages count 20:1, outgoing are free.
 One hibernatable socket per screen; `ping` answered by auto-response; timers run on
 the screens from server deadlines; one alarm, never in the past; one row per real
-change. When the server is done with a screen it sends `closed` and the screen
+change. Living rooms over `BIG_ROOM` people batch votes and answers (`BIG_ROOM_FLUSH_MS`);
+smaller ones update at once. When the server is done with a screen it sends `closed` and the screen
 closes its own end (a server-started close leaves sockets half-closed).

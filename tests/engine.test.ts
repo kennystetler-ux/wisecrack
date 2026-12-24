@@ -181,6 +181,13 @@ describe("round 1", () => {
     expect((v as unknown as { deck?: unknown }).deck).toBeUndefined();
   });
 
+  it("sends a phone only the matchup on the TV, and the TV all of them", () => {
+    const s = act(answerAll(startedGame(4)), { type: "tick" }, ANSWERS_IN_MS);
+    const r = s.round!;
+    expect(viewFor(s, ids(4)[0]).round!.matchups.map((m) => m.id)).toEqual([r.order[r.current]]);
+    expect(viewFor(s, "tv").round!.matchups).toHaveLength(4);
+  });
+
   it("plays round 2 at double points, then the final, then game over", () => {
     let s = answerAll(startedGame(4));
     s = join(s, "latecomer1");
