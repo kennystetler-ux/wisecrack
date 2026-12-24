@@ -1,71 +1,37 @@
-// The announcer: reads each prompt aloud in a cartoon voice, made on this computer.
-// Lines are made ahead while people type. If the voice model can't load, or a line isn't
-// ready in time, the browser's own voice reads it instead.
-import kokoroLib from "../../../node_modules/kokoro-js/dist/kokoro.web.js?url";
-import { splitBlanks } from "../../../shared/prompts";
+// The announcer: plays recordings of each prompt (npm run prompts) and of the set lines (npm run lines).
+// A prompt that's new since the last recording is read by the browser's own voice instead.
+import { promptClip, spoken } from "../../../shared/prompts";
+import { LIGHT } from "./light";
 import { LINES, clipName, pickLine, type Moment } from "./lines";
 import { playClip, soundPrefs, voiceContext, type Clip } from "./sound";
 import { VOICE } from "./voices";
 
-let worker: Worker | null = null;
-let broken = false;
-const lines = new Map<string, { clip: Promise<AudioBuffer | null>; settle: (b: AudioBuffer | null) => void }>();
+/** A prompt as this screen gets it. `clip` is missing in rooms opened before clips existed. */
+export interface Said { prompt: string; clip?: string }
 
-/** The words to say for a prompt: a blank is read as "blank". */
-export const spoken = (prompt: string) => splitBlanks(prompt).join(" blank ").replace(/\s+/g, " ").replace(/ ([,.!?])/g, "$1").trim();
-
-function giveUp() {
-  broken = true;
-  worker?.terminate();
-  worker = null;
-  lines.forEach((l) => l.settle(null));
-  lines.clear();
-}
-
-/** Starts loading the voice. Call once sound is on. */
-export function warmUpVoice() {
-  if (worker || broken || !soundPrefs().voice) return;
-  try {
-    worker = new Worker(new URL("./voice.worker.ts", import.meta.url), { type: "module" });
-  } catch {
-    broken = true;
-    return;
+/** This game's prompts, fetched ahead. null: there's no recording. */
+const prompts = new Map<string, Promise<ArrayBuffer | null>>();
+function promptFile({ prompt, clip }: Said): Promise<ArrayBuffer | null> {
+  const name = clip ?? promptClip(prompt);
+  let f = prompts.get(name);
+  if (!f) {
+    f = fetch(`/prompts/${name}.mp3`).then((r) => {
+      if (r.ok) return r.arrayBuffer();
+      if (r.status === 404) return null;
+      throw new Error(`prompt clip ${r.status}`);
+    });
+    f.catch(() => prompts.delete(name)); // a network blip: try again when it's wanted
+    prompts.set(name, f);
   }
-  worker.onerror = giveUp;
-  worker.onmessage = (ev: MessageEvent<{ t: string; text: string; audio: Float32Array | null; rate: number }>) => {
-    const m = ev.data;
-    if (m.t === "failed") return giveUp();
-    if (m.t !== "line") return;
-    const ctx = voiceContext();
-    let buf: AudioBuffer | null = null;
-    if (ctx && m.audio && m.audio.length) {
-      buf = ctx.createBuffer(1, m.audio.length, m.rate);
-      buf.getChannelData(0).set(m.audio);
-    }
-    lines.get(m.text)?.settle(buf);
-  };
-  worker.postMessage({ t: "load", lib: new URL(kokoroLib, location.href).href });
+  return f;
 }
 
-function lineFor(text: string): Promise<AudioBuffer | null> {
-  const have = lines.get(text);
-  if (have) return have.clip;
-  warmUpVoice();
-  if (!worker) return Promise.resolve(null);
-  let settle: (b: AudioBuffer | null) => void = () => {};
-  const clip = new Promise<AudioBuffer | null>((res) => { settle = res; });
-  lines.set(text, { clip, settle });
-  worker.postMessage({ t: "say", text, voice: VOICE.voice, speed: VOICE.speed });
-  return clip;
-}
-
-/** Makes these prompts' lines ahead of time, in this order, and forgets older ones. */
-export function prepareLines(prompts: string[]) {
-  if (!soundPrefs().voice || broken) return;
-  const want = prompts.map(spoken);
-  lines.forEach((l, text) => { if (want.indexOf(text) < 0) { l.settle(null); lines.delete(text); } });
-  want.forEach(lineFor);
-  worker?.postMessage({ t: "order", texts: want });
+/** Fetches these prompts' recordings (about 30 KB each) and forgets older ones. */
+export function prepareLines(coming: Said[]) {
+  if (!soundPrefs().voice) return;
+  const want = coming.map((s) => s.clip ?? promptClip(s.prompt));
+  prompts.forEach((_, name) => { if (want.indexOf(name) < 0) prompts.delete(name); });
+  coming.forEach((s) => { promptFile(s).catch(() => {}); });
 }
 
 let turn = 0;
@@ -125,30 +91,29 @@ export async function sayLine(moment: Moment, onMouth: (open: number) => void): 
   return mine === turn;
 }
 
-/**
- * Reads a prompt aloud. `onMouth` gets 0-1 as the voice opens and closes,
- * then 0 at the end. `patience` (ms): how long to hold for a line that's still being made before the
- * browser's voice steps in. */
-export async function announce(prompt: string, onMouth: (open: number) => void, patience = 2500) {
+/** Reads a prompt aloud. `onMouth` gets 0-1 as the voice opens and closes, then 0 at the end. */
+export async function announce(said: Said, onMouth: (open: number) => void) {
   hush();
-  if (!soundPrefs().voice) return;
   const mine = turn;
-  const text = spoken(prompt);
-  const line = lineFor(text);
-  worker?.postMessage({ t: "say", text, voice: VOICE.voice, speed: VOICE.speed, now: true });
-  const late = new Promise<null>((res) => setTimeout(() => res(null), patience));
-  const buf = await Promise.race([line, late]);
-  if (mine !== turn) return;
-  if (buf) {
-    clip = playClip(buf, VOICE.lift, onMouth);
-    return;
+  const ctx = voiceContext();
+  if (!soundPrefs().voice || !ctx) return;
+  // On a stuck connection the browser's voice steps in, so the prompt isn't read halfway through voting.
+  const late = new Promise<null>((res) => setTimeout(() => res(null), 2500));
+  let buf: AudioBuffer | null = null;
+  try {
+    const file = await Promise.race([promptFile(said), late]);
+    if (file) buf = await ctx.decodeAudioData(file.slice(0));
+  } catch (e) {
+    console.warn("Couldn't play a prompt's recording:", e);
   }
-  browserVoice(text, onMouth);
+  if (mine !== turn) return;
+  if (buf) clip = playClip(buf, VOICE.lift, onMouth);
+  else browserVoice(spoken(said.prompt), onMouth);
 }
 
 /** The stand-in: whatever voice the computer has, pitched up. */
 function browserVoice(text: string, onMouth: (open: number) => void) {
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window) || (LIGHT && !window.speechSynthesis.getVoices().length)) return;
   const { volume } = soundPrefs();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "en-US";

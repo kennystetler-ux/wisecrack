@@ -6,3 +6,5 @@ dist/
 .DS_Store
 .claude/
 .loops/
+# The announcer reading the prompt bank (npm run prompts). The bank is private; this repo is not.
+web/public/prompts/

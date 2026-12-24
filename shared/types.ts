@@ -124,6 +124,8 @@ export interface Matchup {
   id: number;
   promptId: string;
   prompt: string;
+  /** The announcer's recording of it (promptClip). */
+  clip?: string;
   /** The two players who answer this prompt. */
   authors: [string, string];
   answers: [Answer | null, Answer | null];
@@ -209,6 +211,8 @@ export interface FinalOption {
 export interface FinalRound {
   promptId: string;
   prompt: string;
+  /** The announcer's recording of it (promptClip). */
+  clip?: string;
   /** Answers each player writes: 3 when the prompt asks for three things, otherwise 1. */
   count: number;
   /** Entry owner id -> their answers. */
@@ -229,6 +233,8 @@ export interface StagePrompt {
   id: number;
   promptId: string;
   prompt: string;
+  /** The announcer's recording of it (promptClip). */
+  clip?: string;
   /** Contestant id -> their answer. */
   answers: Record<string, Answer>;
   /** Contestants in the order the TV labels them A, B, C, D. Set when voting starts. */
@@ -277,6 +283,8 @@ export interface GameState {
 export interface MatchupView {
   id: number;
   prompt: string;
+  /** TV only: the announcer's recording. */
+  clip?: string;
   onTv: boolean;
   /** Answer texts, once the matchup is on the TV or decided. */
   answers: [string | null, string | null] | null;
@@ -337,6 +345,7 @@ export interface ReviewItem {
 
 export interface FinalView {
   prompt: string;
+  clip?: string;
   /** Answers each player writes: 3 or 1. */
   count: number;
   /** Contestants who've sent their answers. */
@@ -378,9 +387,9 @@ export interface StageView {
   current: number;
   total: number;
   /** The prompt on the TV (voting or revealed). */
-  prompt: { id: number; prompt: string; answers: StageAnswerView[]; myVote: number | null; voteCount: number; voterCount: number; sweep: number | null; total: number } | null;
+  prompt: { id: number; prompt: string; clip?: string; answers: StageAnswerView[]; myVote: number | null; voteCount: number; voterCount: number; sweep: number | null; total: number } | null;
   /** The viewer's prompts while contestants answer. */
-  mine: { id: number; prompt: string; answer: string | null }[];
+  mine: { id: number; prompt: string; clip?: string; answer: string | null }[];
   /** Contestants who've answered everything. */
   done: string[];
   gained: Record<string, number>;

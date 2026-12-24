@@ -78,3 +78,23 @@ export function fillPrompt(text: string, names: string[]): string {
 
 /** Splits a prepared prompt around its blanks, for drawing underlines. */
 export const splitBlanks = (text: string): string[] => text.split(BLANK);
+
+// ------------------------------------------------------------ the announcer's recordings
+
+/** The words the announcer says for a prompt. A recording can't know who's playing, so a name becomes "you-know-who". */
+export const spoken = (text: string): string => {
+  const said = text.replace(BLANK_CODES, " blank ").replace(PLAYER_CODES, "you-know-who")
+    .replace(/\s+/g, " ").replace(/ ([,.!?:;”’)])/g, "$1").replace(/([“‘(/]) /g, "$1").trim();
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
+
+/** The recording for a prompt. The words make the name, so an edited prompt can't play its old recording. */
+export function promptClip(text: string): string {
+  const said = spoken(text);
+  let a = 5381, b = 52711;
+  for (let i = 0; i < said.length; i++) {
+    a = (Math.imul(a, 33) ^ said.charCodeAt(i)) >>> 0;
+    b = (Math.imul(b, 31) + said.charCodeAt(i)) >>> 0;
+  }
+  return a.toString(36) + b.toString(36);
+}

@@ -818,6 +818,19 @@ button { cursor: pointer; }
 
 /* ------------------------------------------------------------ less motion */
 /* Everything still changes, but nothing loops, drops or bounces: things fade in instead. */
+/* TV browsers (light.ts). Older ones redraw a picture whenever a part inside it moves, so here
+   each egg and chick rocks as one piece, which costs nothing, and moving things drop soft shadows. */
+.light body { background-attachment: scroll; }
+.light .logo .top, .light .egg .egg-body, .light .egg-eyes, .light .chick-eyes, .light .chick .chick-body, .light .chick .chick-all, .light .chick .wing.left,
+.light .timer .yolk path, .light .dots i { animation: none; }
+.light .timer .yolk { transition: none; }
+.light .timer svg, .light .big-egg, .light .voter-row .out .egg { filter: none; }
+.light .egg svg, .light .chick svg { transform-origin: 50% 96%; animation: sway 3.2s ease-in-out var(--beat, 0s) infinite; }
+.light .egg.busy svg { animation-duration: 1.5s; }
+.light .egg.happy svg, .light .chick.cheer svg { animation: hooray 1.1s ease-in-out var(--beat, 0s) infinite; }
+.light .egg.win svg { animation: hooray 0.7s ease-in-out infinite; }
+.light .egg.sad svg, .light .flock.many .egg svg, .light .flock.crowd .egg svg { animation: none; }
+
 @media (prefers-reduced-motion: reduce) {
   @keyframes fade-only { from { opacity: 0; } }
   .logo .top, .egg .egg-body, .egg-eyes, .chick .chick-body, .chick .chick-all, .chick .wing, .chick-eyes, .timer, .timer .yolk path, .big-egg svg,

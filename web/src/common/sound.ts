@@ -1,6 +1,7 @@
 // The TV's sound: the owner's looping music track, plus synthesized effects (no files).
 import swing from "../music/swing.mp3";
 import type { Cue } from "./cues";
+import { LIGHT } from "./light";
 
 /**
  * This game's one track ("Buant Boardgame Swing"; each of the owner's games has its own).
@@ -44,7 +45,8 @@ function glide(p: AudioParam, to: number, tc: number, at = mix!.ctx.currentTime)
 /** Must be called from a tap/click so browsers allow audio. */
 export function unlockAudio() {
   if (!mix) {
-    const ctx = new AudioContext();
+    // The music is held unpacked, about 43 MB at a computer's usual rate; a TV gets a smaller copy.
+    const ctx = LIGHT ? new AudioContext({ sampleRate: 32000 }) : new AudioContext();
     const gain = (v: number, to: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -8;

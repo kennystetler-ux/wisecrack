@@ -88,11 +88,16 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   points live in `TRACK` in `common/sound.ts`. Effects are synthesized; which one plays when is
   `common/cues.ts` (pure, tested).
 - Announcer (`common/voice.ts`): reads each prompt when voting starts, and the final's prompt as
-  it appears. Kokoro (open source) runs in a worker in the TV's browser, so no server, key or
-  cost, and prompts never leave the TV. The model (92 MB, Hugging Face; its runtime from jsDelivr)
-  downloads once per browser. `web/public/_headers` isolates `/tv` so it can use several
-  processor cores (about 40% faster lines); keep anything the TV loads from other sites CORS-friendly. Lines are made while people type; if one isn't ready in 2.5 s, the
-  browser's own voice reads it. The owner picked the "santa" voice at `lift` 1.12.
+  it appears. Every prompt is recorded ahead on the owner's Mac with Kokoro (open source, "santa" voice,
+  `lift` 1.12): `npm run prompts` reads the live bank and makes only what's missing (about 1 s each,
+  silent, needs ffmpeg); `npm run deploy` runs it first. The clips are in `web/public/prompts`,
+  NOT in git: this repo is public and the bank isn't. A clip is named by its words (`promptClip`), and
+  the server sends the name to the TV (`clip`). A player's name can't be recorded, so it's said as
+  "you-know-who". A prompt with no clip yet is read by the browser's own voice.
+  Don't bring back making the voice in the browser: it took 1 GB and crashed Samsung TVs.
+- TV browsers get a lighter screen (`common/light.ts`, `.light` in `style.css`): eggs rock as one
+  piece, fewer effects, music at 32 kHz. `?light=1` or `?light=0` on `/tv` forces it. A new endless
+  animation needs a line there too.
 - Between prompts the announcer says set lines (`common/lines.ts`: start, double, triple, answers,
   scores, last, finalVote, winner, tie), several of each, all used once before any repeats. They're
   recorded ahead in `web/src/voice`: after changing any words run `npm run lines` (needs ffmpeg) or a

@@ -3,11 +3,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import "./common/style.css";
+import { LIGHT } from "./common/light";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { countdownFrom, cuesFor } from "./common/cues";
 import { hushMusic, playCue, setSoundPrefs, soundPrefs, startMusic, stopMusic, unlockAudio } from "./common/sound";
 import { momentFor } from "./common/lines";
-import { announce, hush, prepareLines, sayLine, warmUpLines, warmUpVoice } from "./common/voice";
+import { announce, hush, prepareLines, sayLine, warmUpLines, type Said } from "./common/voice";
 import { Chick, Egg, FriedEgg, Hatch, type Mood } from "./common/egg";
 import { Confetti, CountUp, EggTimer, Logo, PromptText, calm, ranked } from "./common/ui";
 import { actingHost, audience, contestants, finalVotePoints, isStage, stageFinalPoints } from "../../shared/engine";
@@ -138,9 +139,14 @@ const beak: { el: HTMLElement | null } = { el: null };
 const setBeak = (el: HTMLElement | null) => { beak.el = el; };
 const cameoBeak: { el: HTMLElement | null } = { el: null };
 const setCameoBeak = (el: HTMLElement | null) => { cameoBeak.el = el; };
+let beakAt = "";
 const moveBeak = (open: number) => {
-  beak.el?.style.setProperty("--talk", open.toFixed(2));
-  cameoBeak.el?.style.setProperty("--talk", open.toFixed(2));
+  // Each new position redraws the chick, so a TV gets a few big steps instead of many small ones.
+  const at = LIGHT ? (Math.round(open * 3) / 3).toFixed(2) : open.toFixed(2);
+  if (at === beakAt && at !== "0.00") return;
+  beakAt = at;
+  beak.el?.style.setProperty("--talk", at);
+  cameoBeak.el?.style.setProperty("--talk", at);
 };
 
 /** Screens without the chick: it peeks in from the corner while it talks. */
@@ -150,35 +156,36 @@ function Cameo({ up, low }: { up: boolean; low: boolean }) {
   return <div className={`cameo${up ? " up" : ""}${low ? " low" : ""}`}><Chick mood={up ? "cheer" : "idle"} innerRef={setCameoBeak} /></div>;
 }
 
+const said = ({ prompt, clip }: Said): Said => ({ prompt, clip });
+
 /** The round's prompts, first to be voted on first. */
 const inPlayOrder = (s: GameView) => {
   const { matchups, order } = s.round!;
   const at = (id: number) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
-  return matchups.slice().sort((a, b) => at(a.id) - at(b.id)).map((m) => m.prompt);
+  return matchups.slice().sort((a, b) => at(a.id) - at(b.id)).map(said);
 };
 
 /**
  * Moves the show along with a line for each new screen, and reads each prompt aloud as it comes up
- * (made ahead while people type). Returns whether a set line is playing.
+ * (downloaded while people type). Returns whether a set line is playing.
  */
 function useAnnouncer(s: GameView | null, on: boolean): boolean {
   const [saying, setSaying] = useState(false);
-  useEffect(() => { if (on) { warmUpVoice(); warmUpLines(); } }, [on]);
+  useEffect(() => { if (on) warmUpLines(); }, [on]);
 
   // The voting order is drawn when writing ends, so this runs again then to re-sort the queue.
   const ahead = s?.phase === "answer" || s?.phase === "approving" || s?.phase === "answersIn";
   const coming = !s || s.final ? "" : ahead && s.round ? JSON.stringify(inPlayOrder(s))
-    : s.phase === "stageAnswer" ? JSON.stringify(s.stage!.mine.map((q) => q.prompt)) : "";
+    : s.phase === "stageAnswer" ? JSON.stringify(s.stage!.mine.map(said)) : "";
   useEffect(() => { if (on && coming) prepareLines(JSON.parse(coming)); }, [on, coming]);
 
   const r = s?.round;
-  const line = !s ? null
-    : s.phase === "vote" && r ? r.matchups.find((m) => m.id === r.order[r.current])?.prompt ?? null
-    : s.phase === "stageVote" ? s.stage?.prompt?.prompt ?? null
-    : s.phase === "finalAnswer" ? s.final?.prompt ?? null
+  const reading = !s ? null
+    : s.phase === "vote" && r ? r.matchups.find((m) => m.id === r.order[r.current])
+    : s.phase === "stageVote" ? s.stage?.prompt
+    : s.phase === "finalAnswer" ? s.final
     : null;
-  // The final gives people a minute to write, so its line can take longer to be made.
-  const patience = s?.phase === "finalAnswer" ? 12000 : 2500;
+  const line = reading ? JSON.stringify(said(reading)) : null;
   const moment = s && momentFor(s);
   const at = s ? `${s.phase}/${s.round?.n ?? s.stage?.n ?? 0}` : null;
   /** The screen last seen, so a TV that's refreshed or unmuted halfway doesn't announce old news. */
@@ -189,8 +196,8 @@ function useAnnouncer(s: GameView | null, on: boolean): boolean {
     const cue = fresh ? moment : null;
     if (!on || !(cue || line)) return;
     let gone = false;
-    // The final's prompt gets made while its introduction plays.
-    if (cue && line) prepareLines([line]);
+    // The final's prompt downloads while its introduction plays.
+    if (cue && line) prepareLines([JSON.parse(line)]);
     // After the new egg lands and its sound is out of the way.
     const t = setTimeout(async () => {
       if (cue) {
@@ -200,10 +207,10 @@ function useAnnouncer(s: GameView | null, on: boolean): boolean {
         setSaying(false);
         if (!finished) return;
       }
-      if (line) announce(line, moveBeak, patience);
+      if (line) announce(JSON.parse(line), moveBeak);
     }, cue === "answers" ? 450 : 700);
     return () => { gone = true; clearTimeout(t); setSaying(false); hush(); moveBeak(0); };
-  }, [on, at, moment, line, patience]);
+  }, [on, at, moment, line]);
   return saying;
 }
 
@@ -237,7 +244,7 @@ function SoundControls() {
       </button>
       <button aria-pressed={prefs.voice} onClick={() => {
         setPrefs(setSoundPrefs({ voice: !prefs.voice }));
-        if (prefs.voice) hush(); else warmUpVoice();
+        if (prefs.voice) hush();
       }}>
         {prefs.voice ? "Voice on" : "Voice off"}
       </button>
@@ -418,7 +425,7 @@ function Waiting({ text, small, ready }: { text: string; small?: string; ready: 
 }
 
 function useSeconds(s: GameView, now: () => number) {
-  useTicker(s.deadline !== null, 200);
+  useTicker(s.deadline !== null, LIGHT ? 500 : 200);
   return secondsLeft(now(), s.deadline, null);
 }
 
@@ -522,7 +529,7 @@ function Sweep({ text, x }: { text: string; x: number }) {
   return (
     <>
       <div className="stamp-wrap"><div className="sweep"><FriedEgg /><span>{text}</span></div></div>
-      <Confetti x={x} y={45} count={110} />
+      <Confetti x={x} y={45} count={LIGHT ? 40 : 110} />
     </>
   );
 }
@@ -632,7 +639,7 @@ function Winner({ s }: { s: GameView }) {
         <div className="winner-score"><CountUp to={winners[0]?.score ?? 0} wait={1.2} ms={1400} /> points</div>
       </div>
       <ScoreList list={list.map((p) => ({ ...p, was: p.score }))} />
-      <Confetti x={25} y={40} count={150} />
+      <Confetti x={25} y={40} count={LIGHT ? 50 : 150} />
     </div>
   );
 }

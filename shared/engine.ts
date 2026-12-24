@@ -9,7 +9,7 @@ import {
 } from "./types";
 import { isBlocked } from "./wordfilter";
 import { HELP_ANSWERS, HELP_SHORT } from "./safety";
-import { asksForThree, fillPrompt } from "./prompts";
+import { asksForThree, fillPrompt, promptClip } from "./prompts";
 
 const FAMILY_FRIENDLY = "Let's keep it family-friendly. Try different words.";
 
@@ -135,7 +135,7 @@ function startRound(s: GameState, n: number, now: number) {
       const q = prompts[id % prompts.length];
       const authors: [string, string] = [people[i], people[(i + 1) % k]];
       matchups.push({
-        id, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, authors)),
+        id, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, authors)), clip: promptClip(q.text),
         authors, answers: [null, null], onTv: false, votes: {}, result: null,
       });
     }
@@ -320,7 +320,7 @@ function startFinal(s: GameState, now: number) {
   if (!q) return gameOver(s, now);
   // Three answers only when the prompt asks for three things; otherwise one, like any prompt.
   const count = q.round === "final" || asksForThree(q.text) ? FINAL_ANSWERS : 1;
-  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), count, entries: {}, options: [], votes: {}, result: null };
+  s.final = { promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), clip: promptClip(q.text), count, entries: {}, options: [], votes: {}, result: null };
   s.phase = "finalAnswer";
   setClock(s, now, s.settings.answerSecs * 1000);
 }
@@ -449,7 +449,7 @@ function startStageRound(s: GameState, n: number, now: number) {
     n,
     mult: n,
     prompts: prompts.map((q, i): StagePrompt => ({
-      id: i, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), answers: {}, order: [], votes: {}, result: null,
+      id: i, promptId: q.id, prompt: fillPrompt(q.text, namesFor(s, [])), clip: promptClip(q.text), answers: {}, order: [], votes: {}, result: null,
     })),
     current: 0,
     gained: {},
@@ -521,6 +521,7 @@ function stageView(s: GameState, viewer: string): StageView {
     prompt: onTv ? {
       id: q.id,
       prompt: q.prompt,
+      clip: viewer === "tv" ? q.clip : undefined,
       answers: q.order.map((id, key) => ({
         key,
         text: q.answers[id].text,
@@ -537,7 +538,7 @@ function stageView(s: GameState, viewer: string): StageView {
       total: q.result?.total ?? Object.keys(q.votes).length,
     } : null,
     mine: s.phase === "stageAnswer" && !s.players[viewer]?.audience
-      ? st.prompts.map((p) => ({ id: p.id, prompt: p.prompt, answer: p.answers[viewer]?.text ?? null }))
+      ? st.prompts.map((p) => ({ id: p.id, prompt: p.prompt, clip: viewer === "tv" ? p.clip : undefined, answer: p.answers[viewer]?.text ?? null }))
       : [],
     done: contestants(s).filter((p) => st.prompts.every((x) => x.answers[p.id])).map((p) => p.id),
     gained: st.gained,
@@ -585,6 +586,7 @@ function finalView(s: GameState, viewer: string): FinalView {
   const voting = s.phase === "finalVote";
   return {
     prompt: f.prompt,
+    clip: viewer === "tv" ? f.clip : undefined,
     count: f.count,
     done: contestants(s).filter((p) => f.entries[p.id]).map((p) => p.id),
     mine: f.entries[viewer]?.answers ?? null,
@@ -625,6 +627,7 @@ function roundView(s: GameState, viewer: string): RoundView {
     return {
       id: m.id,
       prompt: m.prompt,
+      clip: viewer === "tv" ? m.clip : undefined,
       onTv: m.onTv,
       answers: shown ? [m.answers[0]?.text ?? null, m.answers[1]?.text ?? null] : null,
       authors: m.result ? m.authors : null,
