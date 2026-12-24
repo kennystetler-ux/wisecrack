@@ -297,6 +297,12 @@ const JOIN = new URL(
   /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && import.meta.env.VITE_JOIN_ORIGIN ? import.meta.env.VITE_JOIN_ORIGIN : location.origin,
 );
 
+/** The address people type, broken after its first dot when it doesn't fit on one line. */
+function JoinHost() {
+  const dot = JOIN.host.indexOf(".") + 1;
+  return <>{JOIN.host.slice(0, dot)}<wbr />{JOIN.host.slice(dot)}</>;
+}
+
 function useQr(code: string, width: number) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const joinUrl = `${JOIN.origin}/?code=${code}`;
@@ -324,7 +330,7 @@ function Lobby({ s, code }: { s: GameView; code: string }) {
           <canvas ref={canvas} />
           <div className="join-how">
             <div className="label">Join at</div>
-            <div className="url">{JOIN.host}</div>
+            <div className="url"><JoinHost /></div>
             <div className="label">Room code</div>
             <CodeEggs code={code} />
           </div>
@@ -697,7 +703,7 @@ function StageLobby({ s, code }: { s: GameView; code: string }) {
           <div className="join-how">
             <div className="big-scan">Scan to vote!</div>
             <div className="label">Or go to</div>
-            <div className="url">{JOIN.host}</div>
+            <div className="url"><JoinHost /></div>
             <div className="label">And enter</div>
             <CodeEggs code={code} />
           </div>
