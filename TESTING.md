@@ -32,6 +32,7 @@ About 20 minutes. Have a pen handy: note anything slow, confusing, or hard to re
 - [ ] Host's phone shows **Check answers**. **Replace** one answer, then tap **All ... look good**.
       The TV shows "Checking answers..." until you do.
 - [ ] The announcer reads each prompt aloud as voting starts, and its beak moves.
+- [ ] It also introduces each round, the responses, the scores, the last round and the winner, with a different joke each time.
 - [ ] Each matchup: the two writers see "That's yours up there!", everyone else votes.
       The TV reveals percentages, who wrote what, and points. Watch for a **Clean sweep!**
 - [ ] The Help me! answer shows **Help me! ½** at its reveal.

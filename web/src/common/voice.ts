@@ -3,17 +3,9 @@
 // ready in time, the browser's own voice reads it instead.
 import kokoroLib from "../../../node_modules/kokoro-js/dist/kokoro.web.js?url";
 import { splitBlanks } from "../../../shared/prompts";
+import { LINES, clipName, pickLine, type Moment } from "./lines";
 import { playClip, soundPrefs, voiceContext, type Clip } from "./sound";
-
-/** `lift` speeds the clip up, which raises the pitch: that's what makes it a cartoon. */
-const VOICES = {
-  puck: { voice: "am_puck", speed: 0.88, lift: 1.42 },
-  bella: { voice: "af_bella", speed: 0.92, lift: 1.27 },
-  fable: { voice: "bm_fable", speed: 0.88, lift: 1.4 },
-  santa: { voice: "am_santa", speed: 0.9, lift: 1.12 },
-};
-/** The owner picked Santa for his expressiveness, and then this pitch (sample 1 of 3). */
-const VOICE = VOICES.santa;
+import { VOICE } from "./voices";
 
 let worker: Worker | null = null;
 let broken = false;
@@ -84,6 +76,53 @@ export function hush() {
   clip?.stop();
   clip = null;
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+}
+
+// ------------------------------------------------------------------ set lines, recorded ahead (lines.ts)
+
+const recorded = import.meta.glob<string>("../voice/*.mp3", { eager: true, query: "?url", import: "default" });
+const files = new Map<string, Promise<ArrayBuffer>>();
+function fileFor(moment: Moment, line: string): Promise<ArrayBuffer> {
+  const url = recorded[`../voice/${clipName(moment, line)}.mp3`];
+  let f = files.get(url);
+  if (!f) {
+    f = url ? fetch(url).then((r) => { if (!r.ok) throw new Error(`voice clip ${r.status}`); return r.arrayBuffer(); }) : Promise.reject(new Error(`No recording of "${line}": npm run lines`));
+    f.catch(() => files.delete(url));
+    files.set(url, f);
+  }
+  return f;
+}
+
+/** Fetches the set lines (about 1.5 MB in all) so they start on cue. */
+export function warmUpLines() {
+  (Object.keys(LINES) as Moment[]).forEach((m) => LINES[m].forEach((l) => { fileFor(m, l).catch(() => {}); }));
+}
+
+/** Lines already used on this screen, so the next game gets fresh ones. */
+const USED = "wisecrack:linesUsed";
+function nextLine(moment: Moment): string {
+  let used: string[] = [];
+  try { const saved = JSON.parse(localStorage.getItem(USED) ?? "[]"); if (Array.isArray(saved)) used = saved; } catch { /* start over */ }
+  const pick = pickLine(moment, used);
+  try { localStorage.setItem(USED, JSON.stringify(pick.used)); } catch { /* storage off */ }
+  return pick.line;
+}
+
+/** Says something for this moment. Settles when it's over: true if nothing cut it off. */
+export async function sayLine(moment: Moment, onMouth: (open: number) => void): Promise<boolean> {
+  hush();
+  const mine = turn;
+  const ctx = voiceContext();
+  if (!soundPrefs().voice || !ctx) return true;
+  try {
+    const buf = await ctx.decodeAudioData((await fileFor(moment, nextLine(moment))).slice(0));
+    if (mine !== turn) return false;
+    clip = playClip(buf, VOICE.lift, onMouth);
+    await clip.done;
+  } catch (e) {
+    console.warn("Skipped an announcer line:", e);
+  }
+  return mine === turn;
 }
 
 /**

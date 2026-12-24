@@ -96,14 +96,14 @@ describe("round 1", () => {
   it("moves on as soon as everyone has answered, then plays each matchup", () => {
     let s = answerAll(startedGame(4));
     expect(s.phase).toBe("answersIn");
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     expect(s.phase).toBe("vote");
     expect(s.round!.order).toHaveLength(4);
   });
 
   it("scores share of votes x 1000 and a sweep bonus", () => {
     let s = answerAll(startedGame(5));
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     const m = currentMatchup(s)!;
     const voters = contestants(s).map((p) => p.id).filter((id) => !m.authors.includes(id));
     // 2 of 3 for side 0.
@@ -146,7 +146,7 @@ describe("round 1", () => {
 
   it("closes a vote early once every connected voter has voted", () => {
     let s = answerAll(startedGame(5));
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     const m = currentMatchup(s)!;
     const voters = contestants(s).map((p) => p.id).filter((id) => !m.authors.includes(id));
     s = act(s, { type: "disconnect", playerId: voters[2] });
@@ -172,7 +172,7 @@ describe("round 1", () => {
     let v = viewFor(s, me);
     expect(v.round!.mine).toHaveLength(2);
     expect(v.round!.matchups.every((m) => m.answers === null && m.authors === null)).toBe(true);
-    s = act(answerAll(s), { type: "tick" }, 3000);
+    s = act(answerAll(s), { type: "tick" }, ANSWERS_IN_MS);
     v = viewFor(s, "tv");
     const cur = v.round!.matchups.find((m) => m.id === v.round!.order[0])!;
     expect(cur.answers).not.toBeNull();
@@ -193,7 +193,7 @@ describe("round 1", () => {
     expect(s.round!.n).toBe(2);
     expect(s.round!.mult).toBe(2);
     s = answerAll(s);
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     const m = currentMatchup(s)!;
     for (const id of Object.keys(s.players).filter((id) => !m.authors.includes(id))) s = act(s, { type: "vote", playerId: id, side: 0 });
     expect(s.round!.matchups.find((x) => x.id === m.id)!.result!.points).toEqual([2500, 0]);
@@ -359,7 +359,7 @@ describe("help me", () => {
     s = act(s, { type: "answer", playerId: m.authors[0], matchupId: m.id, text: "", help: true });
     expect(HELP_ANSWERS).toContain(s.round!.matchups[0].answers[0]!.text);
     s = answerAll2(s);
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     // Play until that matchup is decided; everyone votes for the helped side.
     for (let i = 0; i < 20 && !s.round!.matchups[0].result; i++) {
       const cur = currentMatchup(s)!;
@@ -584,7 +584,7 @@ describe("stage show", () => {
     };
     s = answerRound(s);
     expect(s.phase).toBe("answersIn");
-    s = act(s, { type: "tick" }, 3000);
+    s = act(s, { type: "tick" }, ANSWERS_IN_MS);
     expect(s.phase).toBe("stageVote");
     // Contestants don't vote; 18 of 19 audience votes for A is a landslide.
     const v = viewFor(s, "crowd010").stage!.prompt!;
@@ -680,7 +680,7 @@ describe("final: every answer is its own option", () => {
 });
 
 import { finalVotePoints, stageFinalPoints } from "../shared/engine";
-import { DEFAULT_SETTINGS } from "../shared/types";
+import { ANSWERS_IN_MS, DEFAULT_SETTINGS } from "../shared/types";
 
 describe("game length", () => {
   it("plays 3 rounds of 4 prompts each, worth x1, x2, x3, then a final worth more", () => {
@@ -701,7 +701,7 @@ describe("game length", () => {
       // Every matchup has its own prompt (the 30-prompt test bank runs out by round 3).
       if (n === 1) expect(new Set(s.round!.matchups.map((m) => m.promptId)).size).toBe(8);
       s = answerAll(s);
-      s = act(s, { type: "tick" }, 3000);
+      s = act(s, { type: "tick" }, ANSWERS_IN_MS);
       const m = currentMatchup(s)!;
       for (const id of ids(4).filter((id) => !m.authors.includes(id))) s = act(s, { type: "vote", playerId: id, side: 0 });
       // A clean sweep: (1000 + 250) x the round number.

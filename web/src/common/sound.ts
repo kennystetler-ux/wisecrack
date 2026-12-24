@@ -121,12 +121,13 @@ function dipFor(start: number, secs: number) {
 
 // ------------------------------------------------------------------ the announcer's clips
 
-export interface Clip { stop: () => void }
+/** `done` settles when the clip ends or is stopped. */
+export interface Clip { stop: () => void; done: Promise<void> }
 export const voiceContext = () => mix?.ctx ?? null;
 
 /** Plays a spoken line over lowered music, reporting how open the mouth should be. */
 export function playClip(buffer: AudioBuffer, rate: number, onMouth: (open: number) => void): Clip {
-  if (!mix) return { stop: () => {} };
+  if (!mix) return { stop: () => {}, done: Promise.resolve() };
   const { ctx, fx, talk } = mix;
   const src = ctx.createBufferSource();
   const level = ctx.createGain();
@@ -139,6 +140,8 @@ export function playClip(buffer: AudioBuffer, rate: number, onMouth: (open: numb
   const wave = new Float32Array(meter.fftSize);
   let frame = 0;
   let over = false;
+  let finish: () => void = () => {};
+  const done = new Promise<void>((res) => { finish = res; });
   const watch = () => {
     meter.getFloatTimeDomainData(wave);
     let sum = 0;
@@ -152,12 +155,13 @@ export function playClip(buffer: AudioBuffer, rate: number, onMouth: (open: numb
     cancelAnimationFrame(frame);
     onMouth(0);
     glide(talk.gain, 1, 0.3);
+    finish();
   };
   src.onended = end;
   glide(talk.gain, 0.4, 0.08);
   src.start();
   frame = requestAnimationFrame(watch);
-  return { stop: () => { try { src.stop(); } catch { /* already over */ } end(); } };
+  return { stop: () => { try { src.stop(); } catch { /* already over */ } end(); }, done };
 }
 
 // ------------------------------------------------------------------ effects

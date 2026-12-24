@@ -6,12 +6,13 @@ import "./common/style.css";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { countdownFrom, cuesFor } from "./common/cues";
 import { hushMusic, playCue, setSoundPrefs, soundPrefs, startMusic, stopMusic, unlockAudio } from "./common/sound";
-import { announce, hush, prepareLines, warmUpVoice } from "./common/voice";
+import { momentFor } from "./common/lines";
+import { announce, hush, prepareLines, sayLine, warmUpLines, warmUpVoice } from "./common/voice";
 import { Chick, Egg, FriedEgg, Hatch, type Mood } from "./common/egg";
 import { Confetti, CountUp, EggTimer, Logo, PromptText, calm, ranked } from "./common/ui";
 import { actingHost, audience, contestants, finalVotePoints, isStage, stageFinalPoints } from "../../shared/engine";
 import { isRoomCode } from "../../shared/protocol";
-import { MIN_PLAYERS, type GameView, type MatchupView, type Player } from "../../shared/types";
+import { MIN_PLAYERS, type GameView, type MatchupView, type Phase, type Player } from "../../shared/types";
 
 /** "Double points! " in round 2, "Triple points! " in round 3. */
 const timesPoints = (n: number) => (n === 2 ? "Double points! " : n === 3 ? "Triple points! " : "");
@@ -74,7 +75,7 @@ function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; o
   const room = useRoom(code, { role: "tv" });
   const s = room.state;
   useSound(room.status === "gone" ? null : s, room.now, audioOn);
-  useAnnouncer(room.status === "gone" ? null : s, audioOn);
+  const saying = useAnnouncer(room.status === "gone" ? null : s, audioOn);
 
   if (room.status === "gone") {
     return (
@@ -90,6 +91,7 @@ function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; o
     <>
       {s.phase === "lobby" ? (s.settings.mode === "stage" ? <StageLobby s={s} code={code} /> : <Lobby s={s} code={code} />) : <Game s={s} code={code} now={room.now} />}
       {s.phase !== "lobby" && s.settings.mode === "stage" && <JoinCorner s={s} code={code} />}
+      {FACELESS.indexOf(s.phase) >= 0 && <Cameo up={saying} low={s.phase === "gameOver"} />}
       {room.status !== "open" && <div className="tv-note" style={{ bottom: "auto", top: "calc(var(--u) * 0.8)" }}>Reconnecting...</div>}
     </>
   );
@@ -133,7 +135,19 @@ function useSound(s: GameView | null, now: () => number, on: boolean) {
 /** The chick on screen moves its beak through this, without re-rendering on every frame. */
 const beak: { el: HTMLElement | null } = { el: null };
 const setBeak = (el: HTMLElement | null) => { beak.el = el; };
-const moveBeak = (open: number) => beak.el?.style.setProperty("--talk", open.toFixed(2));
+const cameoBeak: { el: HTMLElement | null } = { el: null };
+const setCameoBeak = (el: HTMLElement | null) => { cameoBeak.el = el; };
+const moveBeak = (open: number) => {
+  beak.el?.style.setProperty("--talk", open.toFixed(2));
+  cameoBeak.el?.style.setProperty("--talk", open.toFixed(2));
+};
+
+/** Screens without the chick: it peeks in from the corner while it talks. */
+const FACELESS: Phase[] = ["answer", "stageAnswer", "answersIn", "scores", "gameOver"];
+/** `low`: only its head, clear of the winners' names. */
+function Cameo({ up, low }: { up: boolean; low: boolean }) {
+  return <div className={`cameo${up ? " up" : ""}${low ? " low" : ""}`}><Chick mood={up ? "cheer" : "idle"} innerRef={setCameoBeak} /></div>;
+}
 
 /** The round's prompts, first to be voted on first. */
 const inPlayOrder = (s: GameView) => {
@@ -142,9 +156,13 @@ const inPlayOrder = (s: GameView) => {
   return matchups.slice().sort((a, b) => at(a.id) - at(b.id)).map((m) => m.prompt);
 };
 
-/** Reads each prompt aloud as it comes up, and makes the lines ahead while people type. */
-function useAnnouncer(s: GameView | null, on: boolean) {
-  useEffect(() => { if (on) warmUpVoice(); }, [on]);
+/**
+ * Moves the show along with a line for each new screen, and reads each prompt aloud as it comes up
+ * (made ahead while people type). Returns whether a set line is playing.
+ */
+function useAnnouncer(s: GameView | null, on: boolean): boolean {
+  const [saying, setSaying] = useState(false);
+  useEffect(() => { if (on) { warmUpVoice(); warmUpLines(); } }, [on]);
 
   // The voting order is drawn when writing ends, so this runs again then to re-sort the queue.
   const ahead = s?.phase === "answer" || s?.phase === "approving" || s?.phase === "answersIn";
@@ -160,12 +178,32 @@ function useAnnouncer(s: GameView | null, on: boolean) {
     : null;
   // The final gives people a minute to write, so its line can take longer to be made.
   const patience = s?.phase === "finalAnswer" ? 12000 : 2500;
+  const moment = s && momentFor(s);
+  const at = s ? `${s.phase}/${s.round?.n ?? s.stage?.n ?? 0}` : null;
+  /** The screen last seen, so a TV that's refreshed or unmuted halfway doesn't announce old news. */
+  const seen = useRef<string | null>(null);
   useEffect(() => {
-    if (!on || !line) return;
+    const fresh = at !== null && seen.current !== null && seen.current !== at;
+    if (at !== null) seen.current = at;
+    const cue = fresh ? moment : null;
+    if (!on || !(cue || line)) return;
+    let gone = false;
+    // The final's prompt gets made while its introduction plays.
+    if (cue && line) prepareLines([line]);
     // After the new egg lands and its sound is out of the way.
-    const t = setTimeout(() => { announce(line, moveBeak, patience); }, 700);
-    return () => { clearTimeout(t); hush(); moveBeak(0); };
-  }, [on, line, patience]);
+    const t = setTimeout(async () => {
+      if (cue) {
+        setSaying(true);
+        const finished = await sayLine(cue, moveBeak);
+        if (gone) return;
+        setSaying(false);
+        if (!finished) return;
+      }
+      if (line) announce(line, moveBeak, patience);
+    }, cue === "answers" ? 450 : 700);
+    return () => { gone = true; clearTimeout(t); setSaying(false); hush(); moveBeak(0); };
+  }, [on, at, moment, line, patience]);
+  return saying;
 }
 
 /** Music, announcer and volume, shown while the mouse moves. M also switches the music. */

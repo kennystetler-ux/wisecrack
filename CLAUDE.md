@@ -93,6 +93,11 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   downloads once per browser. `web/public/_headers` isolates `/tv` so it can use several
   processor cores (about 40% faster lines); keep anything the TV loads from other sites CORS-friendly. Lines are made while people type; if one isn't ready in 2.5 s, the
   browser's own voice reads it. The owner picked the "santa" voice at `lift` 1.12.
+- Between prompts the announcer says set lines (`common/lines.ts`: start, double, triple, answers,
+  scores, last, finalVote, winner, tie), several of each, all used once before any repeats. They're
+  recorded ahead in `web/src/voice`: after changing any words run `npm run lines` (needs ffmpeg) or a
+  test fails. Lines about points must match the real multipliers. `answers` lines have to fit in
+  `ANSWERS_IN_MS`. On screens without the chick, it peeks in from the corner while it talks (`Cameo`).
 - Move the mouse on the TV for Music, Voice and Volume; M toggles the music.
 
 ## Stage show (`settings.mode === "stage"`)

@@ -582,6 +582,10 @@ button { cursor: pointer; }
 /* Stage show */
 .join-corner { position: absolute; right: calc(var(--u) * 1.6); bottom: calc(var(--u) * 1.6); z-index: 8; display: flex; align-items: center; gap: calc(var(--u) * 1); background: var(--shell); border-radius: calc(var(--u) * 1.8); box-shadow: var(--lift); padding: calc(var(--u) * 0.8); }
 .join-corner canvas { width: calc(var(--u) * 8.5) !important; height: calc(var(--u) * 8.5) !important; display: block; }
+/* The chick peeking in to say something, on screens where it isn't already there. */
+.cameo { position: absolute; left: calc(var(--u) * 1.5); bottom: calc(var(--u) * -3.2); font-size: calc(var(--u) * 11); z-index: 5; transform: translateY(110%) rotate(8deg); transition: transform 0.3s ease-in; pointer-events: none; }
+.cameo.low { bottom: calc(var(--u) * -6.4); }
+.cameo.up { transform: translateY(0) rotate(4deg); transition: transform 0.55s var(--spring); }
 .join-corner.up { top: calc(var(--u) * 8.4); bottom: auto; right: calc(var(--u) * 2.6); flex-direction: column; gap: calc(var(--u) * 0.4); }
 .join-corner.up canvas { width: calc(var(--u) * 7.4) !important; height: calc(var(--u) * 7.4) !important; }
 .join-corner.up .jc-url, .join-corner.up .jc-count { display: none; }
@@ -823,5 +827,7 @@ button { cursor: pointer; }
   .pop, .pop-soft, .intro, .late, .hop-in, .bubble, .join-card, .code-egg, .big-egg, .answer-card, .pct, .vote-eggs .person-egg, .person-egg.author, .gain,
   .vs, .voter-row, .final-card, .total-row, .done-badge, .champ .person-egg, .btn.answer-btn, .vote-mark, .toast { animation-name: fade-only; animation-duration: 0.3s; }
   .stamp, .sweep { animation: fade-only 0.3s ease 1.2s backwards, vanish 0.3s linear 4.4s forwards; }
+  .cameo, .cameo.up { transform: none; opacity: 0; transition: opacity 0.3s; }
+  .cameo.up { opacity: 1; }
   .score-row, .bar, .answer-col, .voter-row .person-egg, .btn, .entry-btn { transition: none; }
 }

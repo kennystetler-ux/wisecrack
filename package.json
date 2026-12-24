@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bots": "node scripts/bots.mjs",
+    "lines": "node scripts/make-lines.mjs",
     "check": "node scripts/check-rooms.mjs",
     "db:migrate": "wrangler d1 migrations apply wisecrack --remote",
     "check:admin": "node scripts/check-admin.mjs",
