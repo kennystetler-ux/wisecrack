@@ -35,6 +35,17 @@ const CROWD_ACTIONS = new Set<Action["type"]>([
 /** Close codes 4000-4998 tell a screen to stop reconnecting. */
 const CLOSE_ROOM_GONE = 4004;
 
+/** A seat whose phone has been silent this long can be taken back by name (see `silent`). */
+const SILENT_MS = 30_000;
+/** If saving fails (the day's free allowance ran out, say), the room is still in memory, so the game goes on. */
+async function kept(write: () => Promise<unknown>): Promise<boolean> {
+  try { await write(); return true; } catch (e) { console.error("Couldn't save the room:", e); return false; }
+}
+/** One bad message, or a bug in one move, must not take the whole room down. */
+function tryMove<T>(move: () => T): T | null {
+  try { return move(); } catch (e) { console.error("A move went wrong:", e); return null; }
+}
+
 const ID_RE = /^[A-Za-z0-9_-]{8,48}$/;
 
 function randomCode(): string {
@@ -162,6 +173,7 @@ export class Room extends DurableObject<Env> {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== "object") return;
     const att = ws.deserializeAttachment() as Attachment;
     switch (msg.t) {
       case "join": {
@@ -171,16 +183,16 @@ export class Room extends DurableObject<Env> {
         // type the same name don't swap places; once the game is on, a name means that seat.
         // (A blank name is a stage-show audience member joining: never a seat takeover.)
         const seat = msg.name.trim() ? findByName(this.game, msg.name) : undefined;
-        if (seat && seat.id !== att.playerId && (!seat.connected || this.game.phase !== "lobby")) {
+        if (seat && seat.id !== att.playerId && (!seat.connected || this.game.phase !== "lobby" || this.silent(seat.id))) {
           this.tokens[seat.id] = att.token;
-          await this.ctx.storage.put("tokens", this.tokens);
+          await kept(() => this.ctx.storage.put("tokens", this.tokens));
           this.closePlayer(seat.id, "You rejoined on another phone.", ws);
           this.send(ws, { t: "seat", pid: seat.id });
           return;
         }
         if (!this.tokens[att.playerId]) {
           this.tokens[att.playerId] = att.token;
-          await this.ctx.storage.put("tokens", this.tokens);
+          await kept(() => this.ctx.storage.put("tokens", this.tokens));
         }
         await this.apply({ type: "join", playerId: att.playerId, name: msg.name, volunteer: msg.player === true }, ws);
         return;
@@ -190,16 +202,29 @@ export class Room extends DurableObject<Env> {
         const action = { ...(msg.action ?? {}), playerId: att.playerId } as Action;
         if (action.type === "tick" || action.type === "join" || action.type === "connect" || action.type === "disconnect") return;
         // The server picks the prompts, never a phone.
-        if (action.type === "start") action.deck = await this.dealDeck();
+        if (action.type === "start") {
+          const deck = await this.dealDeck();
+          if (!deck) return this.send(ws, { t: "error", message: "Couldn't load the prompts. Tap Start again." });
+          action.deck = deck;
+        }
         await this.apply(action, ws);
         if (action.type === "kick" && !this.game.players[action.targetId]) {
           delete this.tokens[action.targetId];
-          await this.ctx.storage.put("tokens", this.tokens);
+          await kept(() => this.ctx.storage.put("tokens", this.tokens));
           this.closePlayer(action.targetId, "The host took you out of the game.");
         }
         return;
       }
     }
+  }
+
+  /** Every screen answers a ping about every 10 s; one silent for this long has almost surely gone, even if its socket looks open. */
+  private silent(playerId: string) {
+    return this.ctx.getWebSockets().every((ws) => {
+      if ((ws.deserializeAttachment() as Attachment | null)?.playerId !== playerId || ws.readyState !== WebSocket.OPEN) return true;
+      const heard = this.ctx.getWebSocketAutoResponseTimestamp(ws);
+      return !!heard && Date.now() - heard.getTime() > SILENT_MS;
+    });
   }
 
   async webSocketClose(ws: WebSocket, code: number) {
@@ -250,15 +275,16 @@ export class Room extends DurableObject<Env> {
 
   // ------------------------------------------------------------ internals
 
-  /** Prompts for a new game from the bank, preferring ones this room hasn't played yet. */
+  /** Prompts for a new game from the bank, preferring ones this room hasn't played yet. null: the bank didn't answer. */
   private async dealDeck() {
     const g = this.game!;
     let pool: Awaited<ReturnType<typeof loadPrompts>> = [];
     try {
-      pool = await loadPrompts(this.env.DB, g.settings.tier);
+      const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("too slow")), 8000));
+      pool = await Promise.race([loadPrompts(this.env.DB, g.settings.tier), late]);
     } catch (e) {
-      // An empty deck makes the start fail with a message instead of a broken game.
       console.error("Couldn't read the prompt bank.", e);
+      return null;
     }
     // Living room: one prompt per player per lap of the ring. Stage show: a fixed few per lap.
     const perRound = (isStage(g) ? STAGE_PROMPTS : contestants(g).length) * g.settings.laps;
@@ -268,7 +294,8 @@ export class Room extends DurableObject<Env> {
   private async apply(action: Action, ws?: WebSocket, reschedule = true) {
     if (!this.game) return;
     const now = Date.now();
-    const result = reduce(this.game, action, now);
+    const game = this.game;
+    const result = tryMove(() => reduce(game, action, now)) ?? { state: game, error: "That didn't work. Try again." };
     if (result.error) {
       if (ws) this.send(ws, { t: "error", message: result.error });
       return;
@@ -286,7 +313,7 @@ export class Room extends DurableObject<Env> {
         if (att) this.sendState(ws, att);
       }
       if (!UNSAVED.has(action.type)) this.dirty = true;
-      this.flushTimer ??= setTimeout(() => void this.flush(), wait);
+      this.flushTimer ??= setTimeout(() => { void kept(() => this.flush()); }, wait);
       return;
     }
     this.cancelFlush();
@@ -313,7 +340,8 @@ export class Room extends DurableObject<Env> {
   /** One row per real change. */
   private async save() {
     if (!this.game) return;
-    await this.ctx.storage.put("room", { game: this.game, lastActivity: this.lastActivity } satisfies Saved);
+    const saved: Saved = { game: this.game, lastActivity: this.lastActivity };
+    await kept(() => this.ctx.storage.put("room", saved));
   }
 
   /**
@@ -334,7 +362,7 @@ export class Room extends DurableObject<Env> {
     const soonEnough = due === null && this.alarmAt !== null && this.alarmAt > now + IDLE_CLEANUP_MS / 2;
     if (target === this.alarmAt || soonEnough) return;
     this.alarmAt = target;
-    await this.ctx.storage.setAlarm(target);
+    if (!(await kept(() => this.ctx.storage.setAlarm(target)))) this.alarmAt = null;
   }
 
   /**

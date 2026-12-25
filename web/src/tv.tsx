@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import "./common/style.css";
 import { LIGHT } from "./common/light";
-import { secondsLeft, useRoom, useTicker } from "./common/net";
+import { ask, secondsLeft, useRoom, useTicker, useWakeLock } from "./common/net";
+import { Safety } from "./common/Safety";
+import { recall, remember } from "./common/store";
 import { countdownFrom, cuesFor } from "./common/cues";
 import { hushMusic, playCue, setSoundPrefs, soundPrefs, startMusic, stopMusic, unlockAudio } from "./common/sound";
 import { momentFor } from "./common/lines";
@@ -24,7 +26,7 @@ function TvApp() {
   const [code, setCode] = useState<string | null>(() => {
     const fromUrl = new URLSearchParams(location.search).get("room")?.toUpperCase();
     if (fromUrl && isRoomCode(fromUrl)) return fromUrl;
-    const saved = sessionStorage.getItem(TV_ROOM);
+    const saved = recall(TV_ROOM, "session");
     return saved && isRoomCode(saved) ? saved : null;
   });
   const [err, setErr] = useState<string | null>(null);
@@ -32,25 +34,26 @@ function TvApp() {
 
   useEffect(() => {
     if (code) {
-      sessionStorage.setItem(TV_ROOM, code);
+      remember(TV_ROOM, code, "session");
       history.replaceState(null, "", `/tv?room=${code}`);
       return;
     }
     let gone = false;
-    fetch("/api/rooms", { method: "POST" })
-      .then((r) => r.json() as Promise<{ code?: string; error?: string; lobby?: string }>)
+    ask<{ code?: string; error?: string; lobby?: string }>("/api/rooms", { method: "POST" })
       .then((d) => {
         if (gone) return;
         if (d.code) setCode(d.code);
         else if (d.lobby) location.replace(d.lobby);
         else setErr(d.error ?? "Couldn't make a room.");
       })
-      .catch(() => !gone && setErr("Can't reach the game server."));
+      .catch((e: Error) => !gone && setErr(e.message));
     return () => { gone = true; };
   }, [code]);
 
+  useWakeLock(true);
+
   const newRoom = () => {
-    sessionStorage.removeItem(TV_ROOM);
+    remember(TV_ROOM, null, "session");
     history.replaceState(null, "", "/tv");
     setErr(null);
     setCode(null);
@@ -796,4 +799,4 @@ function StageFace({ s, now }: { s: GameView; now: () => number }) {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<TvApp />);
+createRoot(document.getElementById("root")!).render(<Safety><TvApp /></Safety>);

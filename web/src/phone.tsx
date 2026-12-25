@@ -2,7 +2,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./common/style.css";
-import { secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./common/net";
+import { ask, secondsLeft, useRoom, useTicker, useWakeLock, type RoomConn } from "./common/net";
+import { Safety } from "./common/Safety";
+import { recall, remember } from "./common/store";
 import { Chick, Egg, type Mood } from "./common/egg";
 import { CountUp, Logo, PromptText, ordinal, ranked } from "./common/ui";
 import { actingHost, contestants, isHost } from "../../shared/engine";
@@ -30,25 +32,25 @@ function randomId() {
 type Seat = { pid: string; token: string };
 function loadSeat(code: string): Seat {
   try {
-    const s = JSON.parse(localStorage.getItem(`${KEY}:seat:${code}`) ?? "");
+    const s = JSON.parse(recall(`${KEY}:seat:${code}`) ?? "");
     if (s?.pid && s?.token) return s;
   } catch { /* new seat */ }
   const seat = { pid: randomId(), token: randomId() };
-  localStorage.setItem(`${KEY}:seat:${code}`, JSON.stringify(seat));
+  saveSeat(code, seat);
   return seat;
 }
-const saveSeat = (code: string, seat: Seat) => localStorage.setItem(`${KEY}:seat:${code}`, JSON.stringify(seat));
-const forgetSeat = (code: string) => localStorage.removeItem(`${KEY}:seat:${code}`);
+const saveSeat = (code: string, seat: Seat) => remember(`${KEY}:seat:${code}`, JSON.stringify(seat));
+const forgetSeat = (code: string) => remember(`${KEY}:seat:${code}`, null);
 
 function loadCurrent(): string | null {
   try {
-    const c = JSON.parse(localStorage.getItem(`${KEY}:current`) ?? "");
+    const c = JSON.parse(recall(`${KEY}:current`) ?? "");
     if (c && isRoomCode(c.code) && Date.now() - c.at < RESUME_MS) return c.code;
   } catch { /* none */ }
   return null;
 }
 const saveCurrent = (code: string | null) =>
-  code ? localStorage.setItem(`${KEY}:current`, JSON.stringify({ code, at: Date.now() })) : localStorage.removeItem(`${KEY}:current`);
+  remember(`${KEY}:current`, code && JSON.stringify({ code, at: Date.now() }));
 
 // ------------------------------------------------------------------ app
 
@@ -58,7 +60,7 @@ function PhoneApp() {
     const cur = loadCurrent();
     return cur && (!fromUrl || fromUrl === cur) ? cur : null;
   });
-  const [name, setName] = useState(() => localStorage.getItem(`${KEY}:name`) ?? "");
+  const [name, setName] = useState(() => recall(`${KEY}:name`) ?? "");
 
   if (!code) {
     return (
@@ -67,7 +69,7 @@ function PhoneApp() {
         initialName={name}
         onJoin={(c, n) => {
           // A stage-show audience joins with no name; keep the remembered one for next time.
-          if (n) localStorage.setItem(`${KEY}:name`, n);
+          if (n) remember(`${KEY}:name`, n);
           setName(n);
           saveCurrent(c);
           if (fromUrl) history.replaceState(null, "", location.pathname);
@@ -92,7 +94,7 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
   useEffect(() => {
     if (!isRoomCode(code)) return;
     let gone = false;
-    fetch(`/api/rooms/${code}`).then((r) => r.json() as Promise<{ exists: boolean; teamMode?: boolean; quickJoin?: boolean }>).then((info) => {
+    ask<{ exists: boolean; teamMode?: boolean; quickJoin?: boolean }>(`/api/rooms/${code}`).then((info) => {
       if (gone) return;
       setTeamMode(!!info.teamMode);
       setQuick(!!info.quickJoin && !PLAYER_LINK);
@@ -109,11 +111,11 @@ function JoinScreen({ initialCode, initialName, onJoin }: { initialCode: string;
     setBusy(true);
     setErr(null);
     try {
-      const info = (await (await fetch(`/api/rooms/${c}`)).json()) as { exists: boolean };
+      const info = await ask<{ exists: boolean }>(`/api/rooms/${c}`);
       if (!info.exists) throw new Error("No room with that code. Check the TV.");
       onJoin(c, quick ? "" : n);
     } catch (e) {
-      setErr((e as Error).message === "Failed to fetch" ? "Can't reach the game. Check your Wi-Fi." : (e as Error).message);
+      setErr((e as Error).message);
       setBusy(false);
     }
   };
@@ -238,10 +240,15 @@ function JoinNameRetry({ room, code, onLeave }: { room: RoomConn; code: string; 
   const [refused, setRefused] = useState(false);
   useEffect(() => { if (room.error) setRefused(true); }, [room.error]);
   if (!room.state || !refused) {
-    return <div className="card center waiting">Joining room {code}...</div>;
+    return (
+      <div className="card center waiting">
+        {room.status === "closed" ? "Can't reach the game. Still trying..." : `Joining room ${code}...`}
+        {room.status === "closed" && <button className="link-btn" type="button" onClick={onLeave}>Different room</button>}
+      </div>
+    );
   }
   return (
-    <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { localStorage.setItem(`${KEY}:name`, name.trim()); room.send({ t: "join", name, player: PLAYER_LINK }); } }}>
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { remember(`${KEY}:name`, name.trim()); room.send({ t: "join", name, player: PLAYER_LINK }); } }}>
       <label className="field">Try another name
         <input maxLength={NAME_MAX} value={name} autoFocus autoComplete="off" onChange={(e) => setName(e.target.value)} />
       </label>
@@ -838,4 +845,4 @@ function StageResult({ s }: { s: GameView }) {
   return <Note big="Watch the TV!" />;
 }
 
-createRoot(document.getElementById("root")!).render(<PhoneApp />);
+createRoot(document.getElementById("root")!).render(<Safety><PhoneApp /></Safety>);

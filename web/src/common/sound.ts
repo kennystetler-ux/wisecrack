@@ -59,8 +59,10 @@ export function unlockAudio() {
     const hush = gain(1, music);
     const talk = gain(1, hush);
     mix = { ctx, master, music, hush, talk, dip: gain(1, talk), fx: gain(1, master) };
+    // A sleeping computer or a changed speaker can pause the sound: bring it back on the next chance.
+    for (const ev of ["pointerdown", "keydown", "visibilitychange"]) document.addEventListener(ev, () => { if (!document.hidden) unlockAudio(); });
   }
-  if (mix.ctx.state === "suspended") mix.ctx.resume();
+  if (mix.ctx.state !== "running") mix.ctx.resume().catch(() => {});
 }
 
 // ------------------------------------------------------------------ music
