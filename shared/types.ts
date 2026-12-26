@@ -87,7 +87,7 @@ export const SWEEP_BONUS = 250;
 export const REVEAL_MS = 7000;
 export const SWEEP_REVEAL_MS = 9000;
 /** A beat on the TV between the last answer and the first matchup: long enough for any of the announcer's `answers` lines. */
-export const ANSWERS_IN_MS = 4000;
+export const ANSWERS_IN_MS = 5600;
 /** The scoreboard after rounds 1 and 2 moves on by itself after this (the host can go sooner). */
 export const SCORES_MS = 12000;
 /** Each final-round answer (there are three) is short. */

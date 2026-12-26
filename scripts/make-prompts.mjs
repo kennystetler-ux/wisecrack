@@ -1,6 +1,6 @@
-// Records the announcer reading every prompt in the live bank: npm run prompts
-// Only makes what's missing and removes clips whose prompt is gone, so run it (then deploy) after
-// changing prompts on the admin page. Silent. Needs ffmpeg. --check only counts what's missing.
+// Makes sure every prompt that's switched on in the live bank has a recording: npm run prompts
+// Records what's missing in the stand-in voice and removes clips whose prompt is gone or off, so run it (then
+// deploy) after changing prompts on the admin page. Silent. Needs ffmpeg. --check only counts what's missing.
 import { execFile, execFileSync, fork } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { setPriority, tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { promptClip, spoken } from "../shared/prompts.ts";
-import { VOICE } from "../web/src/common/voices.ts";
+import { VOICE, packing } from "../web/src/common/voices.ts";
 
 /** Not in git: the repo is public and the prompt bank isn't. Vite copies it into the build. */
 const DIR = fileURLToPath(new URL("../web/public/prompts/", import.meta.url));
@@ -26,13 +26,13 @@ if (process.send) {
     await a.save(wav);
     // Written beside its place, then moved in: a stopped run can't leave half a clip.
     const part = join(DIR, `${job.clip}.part`);
-    await run("ffmpeg", ["-v", "error", "-y", "-i", wav, "-ac", "1", "-b:a", "56k", "-f", "mp3", part]);
+    await run("ffmpeg", ["-v", "error", "-y", "-i", wav, ...packing(a.sampling_rate), "-f", "mp3", part]);
     renameSync(part, join(DIR, `${job.clip}.mp3`));
     process.send(a.audio.length / a.sampling_rate);
   });
   process.send(0);
 } else {
-  const out = execFileSync("npx", ["wrangler", "d1", "execute", "wisecrack", "--remote", "--json", "--command", "SELECT text FROM prompts"], { encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "inherit"] });
+  const out = execFileSync("npx", ["wrangler", "d1", "execute", "wisecrack", "--remote", "--json", "--command", "SELECT text FROM prompts WHERE active = 1"], { encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "inherit"] });
   const bank = JSON.parse(out)[0].results.map((r) => r.text);
   if (!bank.length) throw new Error("The live prompt bank came back empty; nothing changed.");
   const want = new Map(bank.map((t) => [promptClip(t), spoken(t)]));
@@ -54,6 +54,6 @@ if (process.send) {
       });
       p.on("exit", (code) => (code ? fail(new Error(`A recorder stopped (${code}). Run it again to carry on.`)) : ok()));
     })));
-    console.log(`${want.size} prompts, ${total} new.`);
+    console.log(`${want.size} prompts, ${total} new${total ? " (in the stand-in voice)" : ""}.`);
   }
 }

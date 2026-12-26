@@ -7,7 +7,8 @@ import { LIGHT } from "./common/light";
 import { secondsLeft, useRoom, useTicker } from "./common/net";
 import { countdownFrom, cuesFor } from "./common/cues";
 import { hushMusic, playCue, setSoundPrefs, soundPrefs, startMusic, stopMusic, unlockAudio } from "./common/sound";
-import { momentFor } from "./common/lines";
+import type { Moment } from "./common/lines";
+import { asideFor, talkFor } from "./common/talk";
 import { announce, hush, prepareLines, sayLine, warmUpLines, type Said } from "./common/voice";
 import { Chick, Egg, FriedEgg, Hatch, type Mood } from "./common/egg";
 import { Confetti, CountUp, EggTimer, Logo, PromptText, calm, ranked } from "./common/ui";
@@ -77,7 +78,7 @@ function Stage({ code, audioOn, onNewRoom }: { code: string; audioOn: boolean; o
   const room = useRoom(code, { role: "tv" });
   const s = room.state;
   useSound(room.status === "gone" ? null : s, room.now, audioOn);
-  const saying = useAnnouncer(room.status === "gone" ? null : s, audioOn);
+  const saying = useAnnouncer(room.status === "gone" ? null : s, room.now, audioOn);
 
   if (room.status === "gone") {
     return (
@@ -150,7 +151,7 @@ const moveBeak = (open: number) => {
 };
 
 /** Screens without the chick: it peeks in from the corner while it talks. */
-const FACELESS: Phase[] = ["answer", "stageAnswer", "answersIn", "scores", "gameOver"];
+const FACELESS: Phase[] = ["answer", "stageAnswer", "approving", "answersIn", "scores", "gameOver"];
 /** `low`: only its head, clear of the winners' names. */
 function Cameo({ up, low }: { up: boolean; low: boolean }) {
   return <div className={`cameo${up ? " up" : ""}${low ? " low" : ""}`}><Chick mood={up ? "cheer" : "idle"} innerRef={setCameoBeak} /></div>;
@@ -165,13 +166,20 @@ const inPlayOrder = (s: GameView) => {
   return matchups.slice().sort((a, b) => at(a.id) - at(b.id)).map(said);
 };
 
+/** What the announcer has done on the screen that's up. `quietAt` is when it last stopped talking. */
+interface Mic { since: number; quietAt: number; busy: boolean; said: Moment[] }
+const freshMic = (): Mic => ({ since: Date.now(), quietAt: Date.now(), busy: false, said: [] });
+
 /**
- * Moves the show along with a line for each new screen, and reads each prompt aloud as it comes up
- * (downloaded while people type). Returns whether a set line is playing.
+ * Hosts the show: a line for each new screen, each prompt read aloud as it comes up (downloaded while
+ * people type), and a word now and then while people are busy. Returns whether a set line is playing.
  */
-function useAnnouncer(s: GameView | null, on: boolean): boolean {
+function useAnnouncer(s: GameView | null, now: () => number, on: boolean): boolean {
   const [saying, setSaying] = useState(false);
-  useEffect(() => { if (on) warmUpLines(); }, [on]);
+  const live = useRef(s);
+  live.current = s;
+  const here = !!s;
+  useEffect(() => { if (on && here) warmUpLines(live.current!); }, [on, here]);
 
   // The voting order is drawn when writing ends, so this runs again then to re-sort the queue.
   const ahead = s?.phase === "answer" || s?.phase === "approving" || s?.phase === "answersIn";
@@ -186,31 +194,60 @@ function useAnnouncer(s: GameView | null, on: boolean): boolean {
     : s.phase === "finalAnswer" ? s.final
     : null;
   const line = reading ? JSON.stringify(said(reading)) : null;
-  const moment = s && momentFor(s);
-  const at = s ? `${s.phase}/${s.round?.n ?? s.stage?.n ?? 0}` : null;
+  const turn = s && (s.round ?? s.stage);
+  const at = s ? `${s.phase}/${turn?.n ?? 0}/${turn?.current ?? 0}` : null;
   /** The screen last seen, so a TV that's refreshed or unmuted halfway doesn't announce old news. */
   const seen = useRef<string | null>(null);
+  const mic = useRef<Mic>(freshMic());
   useEffect(() => {
     const fresh = at !== null && seen.current !== null && seen.current !== at;
     if (at !== null) seen.current = at;
-    const cue = fresh ? moment : null;
-    if (!on || !(cue || line)) return;
+    const mine = mic.current = freshMic();
+    const { before, after } = fresh && live.current ? talkFor(live.current) : { before: null, after: null };
+    if (!on || !(before || line || after)) return () => { setSaying(false); hush(); moveBeak(0); };
     let gone = false;
+    mine.busy = true;
     // The final's prompt downloads while its introduction plays.
-    if (cue && line) prepareLines([JSON.parse(line)]);
+    if (before === "last" && line) prepareLines([JSON.parse(line)]);
+    const say = async (m: Moment) => {
+      setSaying(true);
+      const finished = await sayLine(m, live.current!, moveBeak);
+      if (!gone) setSaying(false);
+      return finished && !gone;
+    };
     // After the new egg lands and its sound is out of the way.
     const t = setTimeout(async () => {
-      if (cue) {
-        setSaying(true);
-        const finished = await sayLine(cue, moveBeak);
-        if (gone) return;
-        setSaying(false);
-        if (!finished) return;
-      }
-      if (line) announce(JSON.parse(line), moveBeak);
-    }, cue === "answers" ? 450 : 700);
+      const go = (!before || await say(before)) && (!line || await announce(JSON.parse(line), moveBeak));
+      if (go && !gone && after) await say(after);
+      mine.busy = false;
+      mine.quietAt = Date.now();
+    }, before === "answers" ? 450 : 700);
     return () => { gone = true; clearTimeout(t); setSaying(false); hush(); moveBeak(0); };
-  }, [on, at, moment, line]);
+  }, [on, at, line]);
+
+  // While people join, write or wait: something now and then.
+  useEffect(() => {
+    if (!on || !here) return;
+    const t = setInterval(async () => {
+      const v = live.current;
+      const mine = mic.current;
+      if (!v || mine.busy || !soundPrefs().voice) return;
+      const m = asideFor(v, {
+        elapsed: Date.now() - mine.since, quiet: Date.now() - mine.quietAt,
+        left: v.deadline === null ? null : v.deadline - now(), said: mine.said,
+      });
+      if (!m) return;
+      mine.busy = true;
+      mine.said.push(m);
+      setSaying(true);
+      await sayLine(m, v, moveBeak);
+      if (mic.current !== mine) return;
+      setSaying(false);
+      mine.busy = false;
+      mine.quietAt = Date.now();
+    }, 500);
+    return () => clearInterval(t);
+  }, [on, here, now]);
   return saying;
 }
 

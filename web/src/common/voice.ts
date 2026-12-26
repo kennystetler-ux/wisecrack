@@ -1,10 +1,11 @@
-// The announcer: plays recordings of each prompt (npm run prompts) and of the set lines (npm run lines).
-// A prompt that's new since the last recording is read by the browser's own voice instead.
+// The announcer: plays recordings of each prompt and of the set lines (lines.ts).
+// A prompt that has no recording yet is read by the browser's own voice instead.
 import { promptClip, spoken } from "../../../shared/prompts";
+import type { GameView } from "../../../shared/types";
 import { LIGHT } from "./light";
-import { LINES, clipName, pickLine, type Moment } from "./lines";
+import { LINES, clipName, markUsed, pickLine, type Moment } from "./lines";
 import { playClip, soundPrefs, voiceContext, type Clip } from "./sound";
-import { VOICE } from "./voices";
+import { linesFor } from "./talk";
 
 /** A prompt as this screen gets it. `clip` is missing in rooms opened before clips existed. */
 export interface Said { prompt: string; clip?: string }
@@ -59,31 +60,46 @@ function fileFor(moment: Moment, line: string): Promise<ArrayBuffer> {
   return f;
 }
 
-/** Fetches the set lines (about 1.5 MB in all) so they start on cue. */
-export function warmUpLines() {
-  (Object.keys(LINES) as Moment[]).forEach((m) => LINES[m].forEach((l) => { fileFor(m, l).catch(() => {}); }));
-}
-
 /** Lines already used on this screen, so the next game gets fresh ones. */
 const USED = "wisecrack:linesUsed";
-function nextLine(moment: Moment): string {
-  let used: string[] = [];
-  try { const saved = JSON.parse(localStorage.getItem(USED) ?? "[]"); if (Array.isArray(saved)) used = saved; } catch { /* start over */ }
-  const pick = pickLine(moment, used);
-  try { localStorage.setItem(USED, JSON.stringify(pick.used)); } catch { /* storage off */ }
-  return pick.line;
+function usedLines(): string[] {
+  try { const saved = JSON.parse(localStorage.getItem(USED) ?? "[]"); if (Array.isArray(saved)) return saved; } catch { /* start over */ }
+  return [];
+}
+
+/** Each moment's next line, picked early so it's downloaded before it's wanted. */
+const upNext = new Map<Moment, string>();
+function ready(moment: Moment, s: GameView): string {
+  const fits = linesFor(moment, s);
+  let line = upNext.get(moment);
+  if (line === undefined || fits.indexOf(line) < 0) {
+    line = pickLine(fits, usedLines());
+    upNext.set(moment, line);
+  }
+  return line;
+}
+const fetchAhead = (moment: Moment, s: GameView) => { fileFor(moment, ready(moment, s)).catch(() => {}); };
+
+/** Fetches one line for every moment (about 1.3 MB in all) so they start on cue. */
+export function warmUpLines(s: GameView) {
+  if (soundPrefs().voice) (Object.keys(LINES) as Moment[]).forEach((m) => fetchAhead(m, s));
 }
 
 /** Says something for this moment. Settles when it's over: true if nothing cut it off. */
-export async function sayLine(moment: Moment, onMouth: (open: number) => void): Promise<boolean> {
+export async function sayLine(moment: Moment, s: GameView, onMouth: (open: number) => void): Promise<boolean> {
   hush();
   const mine = turn;
   const ctx = voiceContext();
   if (!soundPrefs().voice || !ctx) return true;
+  const line = ready(moment, s);
   try {
-    const buf = await ctx.decodeAudioData((await fileFor(moment, nextLine(moment))).slice(0));
+    const buf = await ctx.decodeAudioData((await fileFor(moment, line)).slice(0));
     if (mine !== turn) return false;
-    clip = playClip(buf, VOICE.lift, onMouth);
+    try { localStorage.setItem(USED, JSON.stringify(markUsed(linesFor(moment, s), usedLines(), line))); } catch { /* storage off */ }
+    upNext.delete(moment);
+    files.delete(recorded[`../voice/${clipName(moment, line)}.mp3`]);
+    fetchAhead(moment, s);
+    clip = playClip(buf, onMouth);
     await clip.done;
   } catch (e) {
     console.warn("Skipped an announcer line:", e);
@@ -91,12 +107,12 @@ export async function sayLine(moment: Moment, onMouth: (open: number) => void): 
   return mine === turn;
 }
 
-/** Reads a prompt aloud. `onMouth` gets 0-1 as the voice opens and closes, then 0 at the end. */
-export async function announce(said: Said, onMouth: (open: number) => void) {
+/** Reads a prompt aloud. `onMouth` gets 0-1 as the voice opens and closes, then 0 at the end. Settles like `sayLine`. */
+export async function announce(said: Said, onMouth: (open: number) => void): Promise<boolean> {
   hush();
   const mine = turn;
   const ctx = voiceContext();
-  if (!soundPrefs().voice || !ctx) return;
+  if (!soundPrefs().voice || !ctx) return true;
   // On a stuck connection the browser's voice steps in, so the prompt isn't read halfway through voting.
   const late = new Promise<null>((res) => setTimeout(() => res(null), 2500));
   let buf: AudioBuffer | null = null;
@@ -106,14 +122,20 @@ export async function announce(said: Said, onMouth: (open: number) => void) {
   } catch (e) {
     console.warn("Couldn't play a prompt's recording:", e);
   }
-  if (mine !== turn) return;
-  if (buf) clip = playClip(buf, VOICE.lift, onMouth);
-  else browserVoice(spoken(said.prompt), onMouth);
+  if (mine !== turn) return false;
+  if (buf) {
+    clip = playClip(buf, onMouth);
+    await clip.done;
+  } else {
+    // Some browsers never say when they've finished, so don't wait forever.
+    await Promise.race([browserVoice(spoken(said.prompt), onMouth), new Promise((res) => setTimeout(res, 12000))]);
+  }
+  return mine === turn;
 }
 
-/** The stand-in: whatever voice the computer has, pitched up. */
-function browserVoice(text: string, onMouth: (open: number) => void) {
-  if (!("speechSynthesis" in window) || (LIGHT && !window.speechSynthesis.getVoices().length)) return;
+/** The stand-in: whatever voice the computer has, pitched up. Settles when it's over. */
+function browserVoice(text: string, onMouth: (open: number) => void): Promise<void> {
+  if (!("speechSynthesis" in window) || (LIGHT && !window.speechSynthesis.getVoices().length)) return Promise.resolve();
   const { volume } = soundPrefs();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "en-US";
@@ -121,9 +143,11 @@ function browserVoice(text: string, onMouth: (open: number) => void) {
   u.rate = 1.05;
   u.volume = Math.min(1, volume * 1.2);
   let flap: ReturnType<typeof setInterval> | undefined;
-  const done = () => { clearInterval(flap); onMouth(0); };
-  u.onstart = () => { let n = 0; flap = setInterval(() => onMouth(n++ % 2 ? 0.15 : 0.8), 110); };
-  u.onend = done;
-  u.onerror = done;
-  window.speechSynthesis.speak(u);
+  return new Promise((res) => {
+    const done = () => { clearInterval(flap); onMouth(0); res(); };
+    u.onstart = () => { let n = 0; flap = setInterval(() => onMouth(n++ % 2 ? 0.15 : 0.8), 110); };
+    u.onend = done;
+    u.onerror = done;
+    window.speechSynthesis.speak(u);
+  });
 }

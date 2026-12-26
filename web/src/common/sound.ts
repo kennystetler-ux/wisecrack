@@ -128,7 +128,7 @@ export interface Clip { stop: () => void; done: Promise<void> }
 export const voiceContext = () => mix?.ctx ?? null;
 
 /** Plays a spoken line over lowered music, reporting how open the mouth should be. */
-export function playClip(buffer: AudioBuffer, rate: number, onMouth: (open: number) => void): Clip {
+export function playClip(buffer: AudioBuffer, onMouth: (open: number) => void): Clip {
   if (!mix) return { stop: () => {}, done: Promise.resolve() };
   const { ctx, fx, talk } = mix;
   const src = ctx.createBufferSource();
@@ -137,7 +137,6 @@ export function playClip(buffer: AudioBuffer, rate: number, onMouth: (open: numb
   meter.fftSize = 512;
   level.gain.value = 1.5;
   src.buffer = buffer;
-  src.playbackRate.value = rate;
   src.connect(meter).connect(level).connect(fx);
   const wave = new Float32Array(meter.fftSize);
   let frame = 0;

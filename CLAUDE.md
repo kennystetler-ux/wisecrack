@@ -87,22 +87,28 @@ per room, the same room system as Reprise! (`../SIng Encore Game`).
   "Boardgame Bounce"). `scripts/make-loops.py` finds loop points and bakes the crossfade; the
   points live in `TRACK` in `common/sound.ts`. Effects are synthesized; which one plays when is
   `common/cues.ts` (pure, tested).
-- Announcer (`common/voice.ts`): reads each prompt when voting starts, and the final's prompt as
-  it appears. Every prompt is recorded ahead on the owner's Mac with Kokoro (open source, "santa" voice,
-  `lift` 1.12): `npm run prompts` reads the live bank and makes only what's missing (about 1 s each,
-  silent, needs ffmpeg); `npm run deploy` runs it first. The clips are in `web/public/prompts`,
-  NOT in git: this repo is public and the bank isn't. A clip is named by its words (`promptClip`), and
-  the server sends the name to the TV (`clip`). A player's name can't be recorded, so it's said as
-  "you-know-who". A prompt with no clip yet is read by the browser's own voice.
+- Announcer (`common/voice.ts`): a chicken with running jokes (it won't say why it crossed the road, it's
+  paid in corn, nobody talks about cousin Nugget), in the owner's ElevenLabs voice "Grampa Werthers"
+  (`MKlLqCItoCkvdhrxgtLv`, model `eleven_v4`, one acting cue in front such as `[brightly]`). It reads each prompt
+  when voting starts, and the final's prompt as it appears. Clips play at their recorded speed and are all
+  leveled to -22 LUFS, mono, 64 kbit/s (a test reads their length from their size).
+- The prompts' clips are in `web/public/prompts`, NOT in git: this repo is public and the bank isn't. A clip is
+  named by its words (`promptClip`), and the server sends the name to the TV (`clip`). A player's name can't be
+  recorded, so it's said as "you-know-who". A prompt with no clip is read by the browser's own voice.
+  `npm run prompts` (first step of `npm run deploy`) reads the live bank, removes clips for prompts that are gone
+  or off, and records any that are missing in a stand-in voice (Kokoro "santa", `common/voices.ts`; about 1 s
+  each, silent, needs ffmpeg). So a clean checkout has to get the real clips from the owner before deploying.
   Don't bring back making the voice in the browser: it took 1 GB and crashed Samsung TVs.
 - TV browsers get a lighter screen (`common/light.ts`, `.light` in `style.css`): eggs rock as one
   piece, fewer effects, music at 32 kHz. `?light=1` or `?light=0` on `/tv` forces it. A new endless
   animation needs a line there too.
-- Between prompts the announcer says set lines (`common/lines.ts`: start, double, triple, answers,
-  scores, last, finalVote, winner, tie), several of each, all used once before any repeats. They're
-  recorded ahead in `web/src/voice`: after changing any words run `npm run lines` (needs ffmpeg) or a
-  test fails. Lines about points must match the real multipliers. `answers` lines have to fit in
-  `ANSWERS_IN_MS`. On screens without the chick, it peeks in from the corner while it talks (`Cameo`).
+- The set lines are in `common/lines.ts` and their clips in `web/src/voice`; `common/talk.ts` (pure, tested) decides
+  when: `talkFor` as a screen comes up (before or after its prompt), `asideFor` while people join, write or wait.
+  Each moment uses all its lines before repeating. `next`, `vote` and `reveal` only turn up sometimes, so a
+  long round doesn't get chatty. Lines about points must match the real multipliers, a line that's only
+  sometimes true needs an entry in `ONLY_IF`, and a test checks each fits its screen (`ANSWERS_IN_MS`, `REVEAL_MS`...).
+  A changed line needs a new recording named by `clipName`; `npm run lines` fills gaps in the stand-in voice.
+  On screens without the chick, it peeks in from the corner while it talks (`Cameo`).
 - Move the mouse on the TV for Music, Voice and Volume; M toggles the music.
 
 ## Stage show (`settings.mode === "stage"`)
