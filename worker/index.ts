@@ -5,7 +5,7 @@ import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import { DEFAULT_SETTINGS, STAGE_PROMPTS, type Action, type GameState, type Prompt } from "../shared/types";
-import { listRoom, refuseHost, type LobbyEnv } from "./lobby";
+import { fromHost, listRoom, refuseHost, type LobbyEnv } from "./lobby";
 
 export interface Env extends LobbyEnv {
   ROOMS: DurableObjectNamespace<Room>;
@@ -467,6 +467,8 @@ export default {
     const ws = url.pathname.match(/^\/ws\/([A-Za-z]{4})$/);
     if (ws) {
       const code = ws[1].toUpperCase();
+      // A host's screen coming back puts its room on the lobby's list, in case it isn't there.
+      if (isRoomCode(code) && fromHost(request)) ctx.waitUntil(listRoom(request, env, code));
       if (!isRoomCode(code)) return new Response("Bad room code", { status: 400 });
       return roomStub(env, code).fetch(request);
     }
