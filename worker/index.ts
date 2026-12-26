@@ -5,7 +5,7 @@ import { buildDeck } from "../shared/prompts";
 import { handleAdmin, loadPrompts } from "./admin";
 import { CODE_LETTERS, isRoomCode, type ClientMessage, type ServerMessage } from "../shared/protocol";
 import { DEFAULT_SETTINGS, STAGE_PROMPTS, type Action, type GameState, type Prompt } from "../shared/types";
-import { refuseHost, type LobbyEnv } from "./lobby";
+import { listRoom, refuseHost, type LobbyEnv } from "./lobby";
 
 export interface Env extends LobbyEnv {
   ROOMS: DurableObjectNamespace<Room>;
@@ -121,11 +121,35 @@ export class Room extends DurableObject<Env> {
     if (!this.game) return { exists: false as const };
     return {
       exists: true as const,
+      screens: this.screens(), used: this.lastActivity,
       phase: this.game.phase,
       teamMode: this.game.settings.teamMode,
       // Stage shows with a host: the audience joins without a name.
       quickJoin: this.game.settings.mode === "stage" && !!this.game.hostId,
     };
+  }
+
+  /** Screens that are really there: one that stopped checking in only looks connected. */
+  private screens(): number {
+    return this.ctx.getWebSockets().filter((ws) => {
+      const heard = this.ctx.getWebSocketAutoResponseTimestamp(ws);
+      return ws.readyState === WebSocket.OPEN && (!heard || Date.now() - heard.getTime() < 90_000);
+    }).length;
+  }
+
+  /** The host closed this room from the lobby's Open Games list. */
+  async shut(): Promise<void> {
+    if (!this.game) return;
+    this.cancelFlush();
+    this.tokens = {};
+    this.game = null;
+    this.alarmAt = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      this.send(ws, { t: "closed", reason: "This room has closed." });
+      try { ws.close(CLOSE_ROOM_GONE, "closed"); } catch { /* gone */ }
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -409,7 +433,7 @@ const json = (data: unknown, status = 200) =>
 const roomStub = (env: Env, code: string) => env.ROOMS.get(env.ROOMS.idFromName(code));
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
@@ -417,12 +441,23 @@ export default {
       if (refused) return refused;
       for (let i = 0; i < 8; i++) {
         const code = randomCode();
-        if (await roomStub(env, code).init(code)) return json({ code });
+        if (await roomStub(env, code).init(code)) {
+          ctx.waitUntil(listRoom(request, env, code));
+          return json({ code });
+        }
       }
       return json({ error: "Couldn't find a free room code. Try again." }, 503);
     }
 
     const info = url.pathname.match(/^\/api\/rooms\/([A-Za-z]{4})$/);
+    // The lobby closes a room this way. Needs the host passcode, like opening one.
+    if (info && request.method === "DELETE") {
+      const refused = await refuseHost(request, env);
+      if (refused) return refused;
+      const code = info[1].toUpperCase();
+      if (isRoomCode(code)) await roomStub(env, code).shut();
+      return json({ closed: true });
+    }
     if (info && request.method === "GET") {
       const code = info[1].toUpperCase();
       if (!isRoomCode(code)) return json({ exists: false });
